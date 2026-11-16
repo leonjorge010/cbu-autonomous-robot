@@ -606,6 +606,24 @@ def test_a_crosser_walks_across_the_corridor_at_a_walking_speed():
         assert not env._pedestrian_yields.any()
 
 
+def test_a_crosser_turns_down_the_corridor_at_the_far_wall():
+    env = HallwayRaycastEnv(n_pedestrians=1, cross_prob=1.0, range_noise=False)
+    env.reset(seed=0, options={'spawn': (5.0, 0.0, 0.0), 'goal': (8.0, 0.0)})
+    # Main corridor (walks along x), mid-length; crossing toward +y.
+    env.pedestrians = np.array([[22.0, 0.0]])
+    env._pedestrian_velocities = np.array([[0.0, 1.2]])
+    env._pedestrian_crossing = np.array([True])
+    ys = []
+    for _ in range(60):
+        env._move_pedestrians(0.1)
+        ys.append(env.pedestrians[0, 1])
+    velocity = env._pedestrian_velocities[0]
+    assert abs(velocity[1]) < 1e-9 and abs(abs(velocity[0]) - 1.2) < 1e-9
+    assert not env._pedestrian_crossing[0]
+    # Reached the wall once and stayed there instead of pacing back across.
+    assert ys[-1] > 0.5 and min(ys[ys.index(max(ys)):]) > ys[-1] - 1e-9
+
+
 def test_yield_prob_marks_that_share_of_pedestrians():
     env = HallwayRaycastEnv(n_pedestrians=1, yield_prob=1.0, range_noise=False)
     env.reset(seed=0)

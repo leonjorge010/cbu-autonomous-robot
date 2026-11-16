@@ -287,6 +287,7 @@ class HallwayRaycastEnv(gym.Env):
         self.pedestrians = np.zeros((0, 2))
         self._pedestrian_velocities = np.zeros((0, 2))
         self._pedestrian_yields = np.zeros(0, dtype=bool)
+        self._pedestrian_crossing = np.zeros(0, dtype=bool)
         self._step_count = 0
         self._max_steps = 0
 
@@ -469,11 +470,13 @@ class HallwayRaycastEnv(gym.Env):
 
         Neither draw runs unless its probability is set, so yield_prob and
         cross_prob at 0 leave a seeded episode identical to the old discs.
-        A crosser keeps their line (the robot waits); everyone else yields
-        with yield_prob. pedestrians_yield still means every person yields.
+        A crosser keeps their line (the robot waits) until the far wall, then
+        turns down the corridor there and walks on like everyone else
+        (_turn_crossers); everyone else yields with yield_prob. pedestrians_yield still means every person yields.
         """
         n = len(self.pedestrians)
         yields = np.ones(n, dtype=bool) if self.pedestrians_yield else np.zeros(n, dtype=bool)
+        crossing = np.zeros(n, dtype=bool)
         if n and not self.pedestrians_yield and (self.yield_prob > 0 or self.cross_prob > 0):
             for i in range(n):
                 draw = float(self.np_random.random())
@@ -483,9 +486,11 @@ class HallwayRaycastEnv(gym.Env):
                     sign = 1.0 if self.np_random.random() < 0.5 else -1.0
                     speed = float(self.np_random.uniform(*CROSS_SPEED_RANGE))
                     self._pedestrian_velocities[i] = sign * speed * cross
+                    crossing[i] = True
                 elif draw < self.cross_prob + (1.0 - self.cross_prob) * self.yield_prob:
                     yields[i] = True
         self._pedestrian_yields = yields
+        self._pedestrian_crossing = crossing
 
     def route(self, max_length=None):
         """(n, 2) points every ROUTE_STEP m down the goal's geodesic field from the robot.
@@ -654,8 +659,32 @@ class HallwayRaycastEnv(gym.Env):
             speed_factor = np.where(stop, 0.0, np.where(yielding, PEDESTRIAN_SLOW_FACTOR, 1.0))
         ahead = self.pedestrians + self._pedestrian_velocities * speed_factor[:, None] * dt
         blocked = self._clearance_at(ahead[:, 0], ahead[:, 1]) < PEDESTRIAN_WALL_CLEARANCE
+        if np.any(blocked & self._pedestrian_crossing):
+            blocked = self._turn_crossers(blocked, dt)
         self._pedestrian_velocities[blocked] *= -1.0
         self.pedestrians[~blocked] = ahead[~blocked]
+
+    def _turn_crossers(self, blocked, dt):
+        """Turn crossers that reached the far wall down the corridor; return who still turns back.
+
+        Left or right of their crossing direction at random, the other way if
+        that is a wall too, and back the way they came only in a dead end. From
+        then on they are ordinary walkers. Pacing across the corridor forever
+        kept the robot waiting until it timed out.
+        """
+        blocked = blocked.copy()
+        for i in np.flatnonzero(blocked & self._pedestrian_crossing):
+            velocity = self._pedestrian_velocities[i]
+            left = np.array([-velocity[1], velocity[0]])
+            sides = (1.0, -1.0) if self.np_random.random() < 0.5 else (-1.0, 1.0)
+            for side in sides:
+                target = self.pedestrians[i] + side * left * dt
+                if self._clearance_at(*target) >= PEDESTRIAN_WALL_CLEARANCE:
+                    self._pedestrian_velocities[i] = side * left
+                    blocked[i] = False
+                    break
+            self._pedestrian_crossing[i] = False
+        return blocked
 
     # -- gym API ----------------------------------------------------------
 

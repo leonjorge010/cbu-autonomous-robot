@@ -3,6 +3,24 @@
 What was done on each work day, newest first. Add a new `## YYYY-MM-DD` section at the top
 for each session: what changed, results with numbers, and what's still open.
 
+## 2026-11-16 (crossers)
+
+The mix timeouts left after the body check (10% with 1 person, 15.5% with 4) were crossers, not a stand-off: a crosser turned back at each wall and paced across the corridor for the rest of the episode (15, 31 and 34 turnarounds over 31–65 s on three seeds) while the robot waited 1–3 m back. All 20 one-person timeouts and 28 of 31 four-person ones had a crosser nearest the robot. Real people cross once.
+
+`raycast_env.py`: a crosser now crosses once, then at the far wall turns down the corridor (left or right at random, the other way if that is a wall, back only in a dead end) and walks on as an ordinary walker (`_turn_crossers`, `_pedestrian_crossing`). `cross_prob` 0 is unchanged, so non-mix seeds reproduce; **mix numbers from before this change (jobs 207–217 and the body-check entry below) used pacing crossers and are not comparable.** 103 tests pass (1 new).
+
+Same 200 goals, rule + wait, yield 0.5, cross 0.34 (success / collision / timeout):
+
+| | old crossers, body check | new crossers | new crossers, body check |
+|---|---|---|---|
+| `downhill`, 1 person | 86.5 / 3.5 / 10.0 | 93.5 / 5.5 / 1.0 | **97.0 / 2.0 / 1.0** |
+| `downhill`, 4 people | 79.0 / 5.5 / 15.5 | 91.0 / 7.0 / 2.0 | **95.0 / 1.5 / 3.5** |
+| `tegr_ppo_la15_s0`, 1 person | 85.0 / 14.5 / 0.5 | 92.0 / 7.0 / 1.0, 16.3 s | **96.0 / 3.0 / 1.0**, 16.6 s |
+
+Pacing crossers also caused crashes: collisions fell without the body check too, and la15's unexplained 14.5% mix collisions are down to 3.0%. Left with the body check: 2 wall hits per mix test, 1–2 `lane_clear`, 1–3.5% timeouts.
+
+Open: body check on scan tracks; `tegr_dagger_dh_s0` not scored (weights on the lab); the few wall hits.
+
 ## 2026-11-16 (body check)
 
 Branch `fix-a-body-check` off `jorge/model`. Re-ran `tools/crash_causes.py --detail` on job 215's 200 held-out goals (scores matched). In 73 of the 83 `lane_clear` crashes the lane sat ≥ 0.7 m from the person (median 0.80 m). The robot's center was 0.55 m from them, about 0.24 m short of its lane, mostly with the person alongside (53/83). The lane is right, the body is late: `downhill` drops to 0.1 speed whenever its heading error passes 0.4 rad, so it turns nearly in place mid-pass and stops gaining sideways.
@@ -29,7 +47,7 @@ Same weights, no training (`evaluate`, 1 person, rule + wait):
 
 Costs about 0.8 s per trip. 102 tests pass (decision, tracks, raycast env; 3 new).
 
-Open: mix timeouts (10–15.5%) are now the main failure, the robot and a stopped yielder waiting on each other; la15's 14.5% mix collisions with the check on (vs 3.5% for `downhill`) are unexplained (`crash_causes` only drives `downhill`); the check on scan tracks instead of true positions; `tegr_dagger_dh_s0` not scored (weights on the lab).
+Open: mix timeouts (10–15.5%) are now the main failure (later traced to pacing crossers, see 2026-11-16 (crossers)); la15's 14.5% mix collisions with the check on (vs 3.5% for `downhill`) are unexplained (`crash_causes` only drives `downhill`); the check on scan tracks instead of true positions; `tegr_dagger_dh_s0` not scored (weights on the lab).
 
 ## 2026-11-12 (blind student)
 
