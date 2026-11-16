@@ -19,7 +19,14 @@ Same 200 goals, rule + wait, yield 0.5, cross 0.34 (success / collision / timeou
 
 Pacing crossers also caused crashes: collisions fell without the body check too, and la15's unexplained 14.5% mix collisions are down to 3.0%. Left with the body check: 2 wall hits per mix test, 1–2 `lane_clear`, 1–3.5% timeouts.
 
-Open: body check on scan tracks; `tegr_dagger_dh_s0` not scored (weights on the lab); the few wall hits.
+**Next** (in suggested order; no training needed until step 5):
+1. **3-seed baseline.** Per the repo convention (±3% per run), score `tegr_ppo_la15_s0/s1/s2` (all local under `~/ros2_ws/runs/`) and `downhill` on empty floor, 1 head-on, 1 mix, 4 head-on and 4 mix, with `--decision-layer --wait --body-check` and the new crossers. That table replaces every older pedestrian number. Run evaluations in parallel with `OMP_NUM_THREADS=1`.
+2. **Jorge scores `tegr_dagger_dh_s0`** the same way on the lab (its weights are not local), so both motion models sit in one table.
+3. **Body check on scan tracks.** `evaluate --scan-tracks --body-check` is refused for now: the check reads true pedestrian positions. Give `ScanDecisionLayer` the tracker's positions and velocities for `_rollout_gaps`/`_measured_velocities`, then compare against the privileged numbers (the passing rule lost ~2 points to the tracker before). Needed before the robot can use it.
+4. **What is left.** Let `tools/crash_causes.py` drive a saved model as well as `downhill`, then sort the remaining 2–5% (2 wall hits per mix test, 1–2 `lane_clear`, 1–3.5% timeouts). For the wall hits, try `--safety` together with `--body-check`.
+5. **Retrain only if it helps.** The rule with the body check now clearly beats job 215, which was Jorge's bar for another imitation run. `dagger --teacher downhill --decision-layer --wait` has no `--body-check` yet; add it, then a DAgger run from `tegr_dagger_dh_s0` could build the behavior into the policy. Only worth it if the policy should work without the layer, since the layer already lifts la15 to 95–96% unchanged.
+6. **Merge.** Open a PR `fix-a-body-check` → `jorge/model` for Jorge to review. `jorge/model` → `main` will conflict on README.md and CLAUDE.md, and `main` has 2 commits not on `jorge/model` (`9d5d73f` WORKLOG 11-04, `a5a4b21` view_env --map). Then update CLAUDE.md (`decision.py` body check, crossers turning down the corridor) and `docs/MODELS.md`.
+7. **Robot.** The body check is pure numpy, like `safety.py`, so it can run on the Jetson next to it once step 3 is done.
 
 ## 2026-11-16 (body check)
 
