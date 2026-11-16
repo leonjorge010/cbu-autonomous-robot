@@ -3,6 +3,34 @@
 What was done on each work day, newest first. Add a new `## YYYY-MM-DD` section at the top
 for each session: what changed, results with numbers, and what's still open.
 
+## 2026-11-16 (body check)
+
+Branch `fix-a-body-check` off `jorge/model`. Re-ran `tools/crash_causes.py --detail` on job 215's 200 held-out goals (scores matched). In 73 of the 83 `lane_clear` crashes the lane sat ≥ 0.7 m from the person (median 0.80 m). The robot's center was 0.55 m from them, about 0.24 m short of its lane, mostly with the person alongside (53/83). The lane is right, the body is late: `downhill` drops to 0.1 speed whenever its heading error passes 0.4 rad, so it turns nearly in place mid-pass and stops gaining sideways.
+
+Two changes in `decision.py`:
+- **Bug fix.** `DecisionLayer` stored pedestrian positions *after* each step, so `_stopped()` always measured zero motion and every walker counted as stopped (a 0.81 m/s walker read "stopped" 11/11 times). The escape then drove past them at 60–100%. Positions are now stored before the step. Alone this barely moves the scores (1 head-on 86.0 / 13.5 / 0.5; 4 mix 69.0 / 18.5 / 12.5).
+- **Body check** (`DecisionLayer(body_check=True)`, `evaluate --body-check`, `crash_causes --body-check`; off by default so old numbers reproduce). With someone within 3.5 m, the command is rolled out 1.5 s (turn for 0.6 s, then straight; env accel limits) against each person's measured velocity. If the footprint would come within 0.10 m of anyone, the closest of 54 candidate commands (6 speeds incl. reverse × 9 turn rates) that keeps 0.10 m and hits no wall is sent instead, or the widest-gap one if none does. Privileged positions; not wired to `--scan-tracks` yet.
+
+`downhill`, rule + wait, same 200 goals (success / collision / timeout):
+
+| Test | job 215 | body check |
+|---|---|---|
+| 1 person, head-on | 86.5 / 13.5 / 0 | **97.5 / 2.0 / 0.5** |
+| 1 person, mix | 80.0 / 12.0 / 8 | **86.5 / 3.5 / 10.0** |
+| 4 people, head-on | 77.0 / 23.0 / 0 | **95.5 / 4.5 / 0** |
+| 4 people, mix | 69.0 / 20.0 / 11 | **79.0 / 5.5 / 15.5** |
+
+Same weights, no training (`evaluate`, 1 person, rule + wait):
+
+| | head-on | head-on + body check | mix | mix + body check |
+|---|---|---|---|---|
+| `tegr_ppo_la15_s0` final | 82.5 / 17.5 / 0, 16.0 s | **95.5 / 4.5 / 0**, 16.8 s | 79.5 / 20.0 / 0.5, 15.9 s | 85.0 / 14.5 / 0.5, 16.4 s |
+| `downhill` | 86.0 / 13.5 / 0.5, 18.5 s | 97.5 / 2.0 / 0.5, 19.3 s | 80.0 / 11.0 / 9.0, 18.0 s | 86.5 / 3.5 / 10.0, 18.9 s |
+
+Costs about 0.8 s per trip. 102 tests pass (decision, tracks, raycast env; 3 new).
+
+Open: mix timeouts (10–15.5%) are now the main failure, the robot and a stopped yielder waiting on each other; la15's 14.5% mix collisions with the check on (vs 3.5% for `downhill`) are unexplained (`crash_causes` only drives `downhill`); the check on scan tracks instead of true positions; `tegr_dagger_dh_s0` not scored (weights on the lab).
+
 ## 2026-11-12 (blind student)
 
 Job **217** `tegr-dagger-blind` (COMPLETED, 21 min 44 s, exit 0) trained `tegr_dagger_blind_s0` on the lab. The teacher was downhill under the held-side rule. The student saw a center subgoal only (`dagger --blind`), starting from `tegr_dagger_dh_s0`, map `cbu_floor2`, 1 pedestrian, encounter 0.7, yield 0.5, cross 0.34, lookahead 1.5 m, 16 rounds × 60k steps, lr 1e-4, 8 workers, seed 0. Held-out evals used no decision layer. In-training encounter eval (100 episodes, yield and cross on) peaked at 69% and finished at 66%.

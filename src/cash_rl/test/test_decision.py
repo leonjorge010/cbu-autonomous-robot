@@ -248,3 +248,34 @@ def test_a_stale_lane_index_is_dropped_when_a_pedestrian_disappears():
     _, _, terminated, truncated, _ = env.step(downhill(env.unwrapped))
     assert not (terminated or truncated)
     assert 1 not in env.decider.sides
+
+
+def test_a_walking_person_is_not_counted_as_stopped():
+    env = encounter(pedestrian_y=0.0)
+    env.step(np.zeros(2, dtype=np.float32))
+    assert not env._stopped(0)
+    base = env.unwrapped
+    base._pedestrian_velocities = np.zeros((1, 2))
+    env.step(np.zeros(2, dtype=np.float32))
+    assert env._stopped(0)
+
+
+def test_body_check_slows_or_turns_away_from_a_close_head_on_person():
+    env = DecisionLayer(HallwayRaycastEnv(subgoal_lookahead=3.0, n_pedestrians=1,
+                                          range_noise=False), body_check=True)
+    env.reset(seed=0, options={'spawn': (19.0, 0.0, 0.0), 'goal': (27.8, 0.0)})
+    base = env.unwrapped
+    base.pedestrians = np.array([[20.6, 0.0]])
+    base._pedestrian_velocities = np.array([[-0.7, 0.0]])
+    base._velocity[:] = (0.5, 0.0)
+    _, _, _, _, info = env.step(np.array([1.0, 0.0], dtype=np.float32))
+    assert info['body_checked']
+
+
+def test_body_check_leaves_the_command_alone_with_nobody_near():
+    env = DecisionLayer(HallwayRaycastEnv(subgoal_lookahead=3.0, n_pedestrians=1,
+                                          range_noise=False), body_check=True)
+    env.reset(seed=0, options={'spawn': (19.0, 0.0, 0.0), 'goal': (27.8, 0.0)})
+    env.unwrapped.pedestrians = np.array([[27.0, 0.0]])
+    _, _, _, _, info = env.step(np.array([1.0, 0.0], dtype=np.float32))
+    assert not info['body_checked']

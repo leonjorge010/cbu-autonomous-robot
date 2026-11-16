@@ -141,15 +141,18 @@ def main():
     parser.add_argument('--yield-prob', type=float, default=0.0)
     parser.add_argument('--cross-prob', type=float, default=0.0)
     parser.add_argument('--detail', action='store_true')
+    parser.add_argument('--body-check', action='store_true',
+                        help='DecisionLayer(body_check=True): roll the command out and keep the body clear')
     args = parser.parse_args()
     use_map(args.map)
     env = DecisionLayer(HallwayRaycastEnv(
         n_pedestrians=args.pedestrians, encounter_prob=args.encounter_prob,
         yield_prob=args.yield_prob, cross_prob=args.cross_prob,
-        subgoal_lookahead=1.5, subgoal_offset=0.0), wait=True)
+        subgoal_lookahead=1.5, subgoal_offset=0.0), wait=True,
+        body_check=args.body_check)
     counts, outcomes, details = run(env, args.random, detail=args.detail)
     n = args.random
-    print(f'pedestrians {args.pedestrians} yield {args.yield_prob:g} '
+    print(('body check  ' if args.body_check else '') + f'pedestrians {args.pedestrians} yield {args.yield_prob:g} '
           f'cross {args.cross_prob:g}  n={n}', flush=True)
     print(f'  success {outcomes["success"] / n:.1%}  '
           f'collision {outcomes["collision"] / n:.1%}  '

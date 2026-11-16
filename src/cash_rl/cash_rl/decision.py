@@ -30,6 +30,7 @@ import gymnasium as gym
 import numpy as np
 
 from cash_rl import spec
+from cash_rl.raycast_env import PEDESTRIAN_RADIUS
 
 # A pedestrian matters when it is ahead within MAX_AHEAD (m along the route
 # direction), within LATERAL_WINDOW (m) of the robot's line, and closing on the
@@ -70,6 +71,21 @@ SIDE_TIE = 0.15
 # MEET_SPAN (m) either side of that point.
 MIN_PREDICTED_SPEED = 0.3
 MEET_SPAN = 1.0
+# Body check (DecisionLayer(body_check=True)). The lane rule only asks whether the
+# lane clears a person, not whether the robot's body gets there in time; most
+# crashes left are the body still ~0.24 m short of a clear lane as the person
+# draws level. Each step the command is rolled out for BODY_HORIZON s (held for
+# BODY_TURN_TIME s, then straight), with every person walking on at their measured
+# velocity. If the body would come within BODY_MARGIN (m, edge to edge) of anyone,
+# the closest command that keeps the margin, and doesn't touch a wall, is sent
+# instead. If none does, the one with the widest gap. Only runs with someone
+# within BODY_RANGE (m) of the robot.
+BODY_HORIZON = 1.5
+BODY_TURN_TIME = 0.6
+BODY_MARGIN = 0.10
+BODY_RANGE = 3.5
+BODY_LINEAR = (1.0, 0.75, 0.5, 0.25, 0.0, -1.0)
+BODY_ANGULAR = (-1.0, -0.75, -0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0)
 
 
 class PedestrianLaneDecider:
@@ -155,8 +171,9 @@ class DecisionLayer(gym.Wrapper):
     the others pass through untouched (the env's own lanes, random if subgoal_offset).
     """
 
-    def __init__(self, env, decider=None, prob=1.0, wait=False):
+    def __init__(self, env, decider=None, prob=1.0, wait=False, body_check=False):
         super().__init__(env)
+        self.body_check = body_check
         if not env.unwrapped.subgoal_lookahead:
             raise ValueError('the decision layer needs subgoal_lookahead')
         self.decider = decider or PedestrianLaneDecider()
@@ -257,10 +274,10 @@ class DecisionLayer(gym.Wrapper):
         along = abs(float(velocity @ direction))
         return abs(lateral) > 0.3 and abs(lateral) > along and lateral * np.sign(signed) > 0.0
 
-    def _remember_pedestrians(self):
+    def _snapshot_pedestrians(self):
         base = self.env.unwrapped
-        self._prev_pedestrians = (np.array(base.pedestrians, copy=True)
-                                  if len(base.pedestrians) else np.zeros((0, 2)))
+        return (np.array(base.pedestrians, copy=True)
+                if len(base.pedestrians) else np.zeros((0, 2)))
 
     def _stopped(self, index):
         """True when that person barely moved on the last step.
@@ -336,6 +353,89 @@ class DecisionLayer(gym.Wrapper):
             return np.array([PASS_ACTION, turn], dtype=np.float32)
         return np.array([DRIVE_ACTION, turn], dtype=np.float32)
 
+    def _measured_velocities(self):
+        """Each person's velocity from their last step (the stored one before that).
+
+        Yielders slow down or stop without changing the stored walking velocity.
+        """
+        base = self.env.unwrapped
+        prev = self._prev_pedestrians
+        if prev is None or len(prev) != len(base.pedestrians):
+            return np.array(base._pedestrian_velocities, dtype=np.float64)
+        return (base.pedestrians - prev) / spec.CONTROL_PERIOD
+
+    def _rollout_gaps(self, commands):
+        """Smallest person gap and whether a wall is hit, for each (linear, angular) command.
+
+        commands is (k, 2) in m/s and rad/s. The robot follows the env's
+        acceleration limits from its current velocity, turning for BODY_TURN_TIME
+        and then driving straight. Returns (min_gap (k,), hits_wall (k,)).
+        """
+        base = self.env.unwrapped
+        k = len(commands)
+        x = np.full(k, base.pose[0])
+        y = np.full(k, base.pose[1])
+        yaw = np.full(k, base.pose[2])
+        v = np.full(k, base._velocity[0])
+        w = np.full(k, base._velocity[1])
+        peds = np.array(base.pedestrians, dtype=np.float64)
+        ped_vel = self._measured_velocities()
+        dt = spec.CONTROL_PERIOD
+        half_length = spec.FOOTPRINT_HALF_LENGTH + spec.COLLISION_MARGIN
+        half_width = spec.FOOTPRINT_HALF_WIDTH + spec.COLLISION_MARGIN
+        outline = base._collision_outline
+        min_gap = np.full(k, np.inf)
+        hits_wall = np.zeros(k, dtype=bool)
+        for step in range(int(round(BODY_HORIZON / dt))):
+            t = (step + 1) * dt
+            target_w = commands[:, 1] if t <= BODY_TURN_TIME else np.zeros(k)
+            dv, dw = spec.MAX_LINEAR_ACCEL * dt, spec.MAX_ANGULAR_ACCEL * dt
+            v += np.clip(commands[:, 0] - v, -dv, dv)
+            w += np.clip(target_w - w, -dw, dw)
+            x += v * np.cos(yaw) * dt
+            y += v * np.sin(yaw) * dt
+            yaw += w * dt
+            at = peds + ped_vel * t
+            c, s = np.cos(yaw)[:, None], np.sin(yaw)[:, None]
+            dx, dy = at[None, :, 0] - x[:, None], at[None, :, 1] - y[:, None]
+            local_x, local_y = c * dx + s * dy, -s * dx + c * dy
+            gap = np.hypot(np.maximum(np.abs(local_x) - half_length, 0.0),
+                           np.maximum(np.abs(local_y) - half_width, 0.0))
+            min_gap = np.minimum(min_gap, gap.min(axis=1) - PEDESTRIAN_RADIUS)
+            cw, sw = np.cos(yaw)[:, None], np.sin(yaw)[:, None]
+            wx = x[:, None] + cw * outline[None, :, 0] - sw * outline[None, :, 1]
+            wy = y[:, None] + sw * outline[None, :, 0] + cw * outline[None, :, 1]
+            free = base.map.is_free(wx.ravel(), wy.ravel()).reshape(wx.shape)
+            hits_wall |= ~np.all(free, axis=1)
+        return min_gap, hits_wall
+
+    def _check_body(self, action):
+        """Return (action, changed): action, or the closest one that keeps the body clear."""
+        base = self.env.unwrapped
+        if len(base.pedestrians) == 0:
+            return action, False
+        if np.min(np.hypot(*(base.pedestrians - base.pose[:2]).T)) > BODY_RANGE:
+            return action, False
+        action = np.clip(np.asarray(action, dtype=np.float32), -1.0, 1.0)
+        candidates = np.array([action] + [[a, b] for a in BODY_LINEAR for b in BODY_ANGULAR],
+                              dtype=np.float64)
+        commands = np.array([spec.action_to_cmd(c) for c in candidates])
+        min_gap, hits_wall = self._rollout_gaps(commands)
+        safe = (min_gap >= BODY_MARGIN) & ~hits_wall
+        if safe[0]:
+            return action, False
+        if np.any(safe):
+            cost = (np.abs(candidates[:, 0] - action[0])
+                    + 0.5 * np.abs(candidates[:, 1] - action[1]))
+            cost[~safe] = np.inf
+            best = int(np.argmin(cost))
+        else:
+            score = np.where(hits_wall, -np.inf, min_gap)
+            if np.all(hits_wall):
+                score = min_gap
+            best = int(np.argmax(score))
+        return candidates[best].astype(np.float32), True
+
     def _decide(self, info):
         base = self.env.unwrapped
         self._prepare_lane(base)
@@ -368,7 +468,7 @@ class DecisionLayer(gym.Wrapper):
         self.decider.reset()
         options = dict(options or {}, lane_offset=0.0)
         _, info = self.env.reset(seed=seed, options=options)
-        self._remember_pedestrians()
+        self._prev_pedestrians = None  # no step yet: _stopped uses the stored velocity
         return self._decide(info)
 
     def step(self, action):
@@ -382,10 +482,18 @@ class DecisionLayer(gym.Wrapper):
             action = np.zeros(2, dtype=np.float32)
         elif escape is not None:
             action = escape
+        checked = False
+        if self.active and self.body_check:
+            action, checked = self._check_body(action)
+        # Positions from before this step, so the next step's _stopped and
+        # _measured_velocities see one step of motion. Taken after the step, the
+        # difference was always zero and every walker counted as stopped.
+        before = self._snapshot_pedestrians()
         obs, reward, terminated, truncated, info = self.env.step(action)
-        self._remember_pedestrians()
+        self._prev_pedestrians = before
         info['waited'] = waited
         info['escaped'] = escape is not None
+        info['body_checked'] = checked
         if self.active and not (terminated or truncated):
             obs, info = self._decide(info)
             info['waited'] = waited

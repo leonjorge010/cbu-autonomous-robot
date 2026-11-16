@@ -114,6 +114,10 @@ def main():
                         help='with --decision-layer, hold still while the chosen lane still '
                              'leaves a person inside the robot; creep aside or back up if '
                              'they are not moving out of the way')
+    parser.add_argument('--body-check', action='store_true',
+                        help='with --decision-layer, roll each command out against the '
+                             "pedestrians' measured motion and swap it for the closest one "
+                             'that keeps the body clear (privileged positions)')
     parser.add_argument('--scan-tracks', action='store_true',
                         help='with --decision-layer, take pedestrian positions from a dense '
                              'scan compared with the map (cash_rl.tracks) instead of the '
@@ -143,6 +147,8 @@ def main():
             if trained_offset else None
     if args.wait and not args.decision_layer:
         parser.error('--wait is part of --decision-layer')
+    if args.body_check and (not args.decision_layer or args.scan_tracks):
+        parser.error('--body-check is part of --decision-layer (not with --scan-tracks yet)')
     if args.scan_tracks and not args.decision_layer:
         parser.error('--scan-tracks is how --decision-layer sees pedestrians')
     if args.decision_layer and args.subgoal_agent:
@@ -197,7 +203,7 @@ def main():
             env = ScanDecisionLayer(env, wait=args.wait)
         else:
             from cash_rl.decision import DecisionLayer
-            env = DecisionLayer(env, wait=args.wait)
+            env = DecisionLayer(env, wait=args.wait, body_check=args.body_check)
     if args.safety:
         from cash_rl.safety import SafetyWrapper
         env = SafetyWrapper(env)
@@ -216,6 +222,7 @@ def main():
            else ', scan tracks' if args.scan_tracks
            else ', decision layer' if args.decision_layer else '') \
         + (', wait' if args.wait else '') \
+        + (', body check' if args.body_check else '') \
         + (', safety layer' if args.safety else '')
     door_goals = spec.DOOR_GOALS if args.env == 'gazebo' else env.unwrapped.door_goals
     doors = [(name, repeat, {'spawn': spec.SPAWN_POSE, 'goal': goal})
