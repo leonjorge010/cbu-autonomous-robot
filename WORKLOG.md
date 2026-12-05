@@ -3,6 +3,58 @@
 What was done on each work day, newest first. Add a new `## YYYY-MM-DD` section at the top
 for each session: what changed, results with numbers, and what's still open.
 
+## 2026-11-20
+
+**3-seed baseline (step 1), `runs/queue_base3.txt`, all 13 jobs OK.** Rule + wait + body check,
+new crossers, yield 0.5, cross 0.34, encounters 1, 200 held-out goals; success (3-seed mean for
+`tegr_ppo_la15_s0/s1/s2`). This table replaces every older pedestrian number.
+
+| | la15 | la15 + `--safety` | `downhill` |
+|---|---|---|---|
+| TEGR, no pedestrians | 97.8% | 99.0% | 100% |
+| TEGR, 1 head-on | 95.3% | 95.8% | 97.5% |
+| TEGR, 1 mix | 95.5% | 96.5% | 97.0% |
+| TEGR, 4 head-on | 91.8% | 93.0% | 95.5% |
+| TEGR, 4 mix | 93.3% (coll 3.0, timeout 3.7) | 94.0% (coll 1.8, timeout 4.2) | 95.0% |
+| Unseen hallway, no pedestrians | 99.3% | | 100% |
+| Unseen hallway, 1 head-on | 92.0% | | 90.5% |
+| Unseen hallway, 1 mix | 91.7% | | 94.0% |
+
+`--safety` mostly trades collisions for timeouts. Files: `runs/eval_base3_<test>[_safety]_<model>.txt`,
+`runs/eval_base3_hall_*`.
+
+**Body check on scan tracks (step 3).** `ScanDecisionLayer` now feeds the tracker's positions and
+velocities to the lane choice, wait/escape *and* the body check (the old version leaked true
+positions into wait/escape), so `evaluate/view_env --scan-tracks --body-check` work. The
+privileged path is bit-identical (30 goals, 4 mix). `view_env` also gains `--yield-prob`,
+`--cross-prob`, `--wait`, `--body-check`, `--scan-tracks` and `--safety`. Tracker
+(`tracks.py`): center = nearest return + `PERSON_RADIUS` along the mean bearing (bias −0.216 →
+−0.015 m, median position error 0.227 → 0.049 m); velocity = least-squares slope over
+`VELOCITY_WINDOW` positions; stable track ids with `carry_sides` so the decider's chosen side
+survives track reordering. 124 tests pass (new ones in `test_tracks.py`).
+
+Scan tracks vs privileged, success (3-seed mean la15 / `downhill`), window 5:
+
+| | privileged | scan tracks |
+|---|---|---|
+| 1 head-on | 95.3 / 97.5% | 89.0 / 90.5% |
+| 1 mix | 95.5 / 97.0% | 93.7 / 95.0% |
+| 4 head-on | 91.8 / 95.5% | 83.7 / 85.0% |
+| 4 mix | 93.3 / 95.0% | 91.5 / 91.0% |
+
+Head-on loses 6–12 points, mix 2–4. Before hits the tracker was accurate in position (3 cm), so
+the stable-id fix changed nothing. Ablation (`downhill`, 1 head-on, 150 seeds, privileged 0
+hits): scan 12 hits; true velocities for the body check 3; true positions 8 → the **tracked
+velocity** is the cost (sideways jitter p90 0.23–0.35 m/s from bearing quantization). Window
+3/5/10/15 → 9/12/4/6 hits; set `VELOCITY_WINDOW` = 10. With it, 1 head-on: la15 90.5%,
+`downhill` 90.0% (barely better). A WSL restart killed the rest of that run: 4 head-on, 1 mix and
+4 mix with window 10 still need running (`runs/eval_scanbc.sh`; older files kept as
+`runs/eval_scanbc_v1_*`/`v2_*`).
+
+**Next:** rerun the window-10 scan evals; a better velocity estimate (e.g. a constant-velocity
+Kalman filter, or fit only along the walking axis); then merge this branch with
+`fix-a-body-check`.
+
 ## 2026-11-16 (crossers)
 
 The mix timeouts left after the body check (10% with 1 person, 15.5% with 4) were crossers, not a stand-off: a crosser turned back at each wall and paced across the corridor for the rest of the episode (15, 31 and 34 turnarounds over 31–65 s on three seeds) while the robot waited 1–3 m back. All 20 one-person timeouts and 28 of 31 four-person ones had a crosser nearest the robot. Real people cross once.

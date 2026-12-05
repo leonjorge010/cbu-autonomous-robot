@@ -471,7 +471,13 @@ class DecisionLayer(gym.Wrapper):
         self._prev_pedestrians = None  # no step yet: _stopped uses the stored velocity
         return self._decide(info)
 
-    def step(self, action):
+    def _command(self, action):
+        """Return (action, waited, escaped, checked): what is sent this step.
+
+        Holds still while waiting, swaps in the escape once the wait has run
+        long enough, then runs the body check. Kept apart from step() so a
+        subclass can change what the layer sees without touching the physics.
+        """
         escape = None
         if self.active and self._waiting:
             self._wait_time += spec.CONTROL_PERIOD
@@ -485,6 +491,10 @@ class DecisionLayer(gym.Wrapper):
         checked = False
         if self.active and self.body_check:
             action, checked = self._check_body(action)
+        return action, waited, escape is not None, checked
+
+    def step(self, action):
+        action, waited, escaped, checked = self._command(action)
         # Positions from before this step, so the next step's _stopped and
         # _measured_velocities see one step of motion. Taken after the step, the
         # difference was always zero and every walker counted as stopped.
@@ -492,12 +502,12 @@ class DecisionLayer(gym.Wrapper):
         obs, reward, terminated, truncated, info = self.env.step(action)
         self._prev_pedestrians = before
         info['waited'] = waited
-        info['escaped'] = escape is not None
+        info['escaped'] = escaped
         info['body_checked'] = checked
         if self.active and not (terminated or truncated):
             obs, info = self._decide(info)
             info['waited'] = waited
-            info['escaped'] = escape is not None
+            info['escaped'] = escaped
         return obs, reward, terminated, truncated, info
 
 

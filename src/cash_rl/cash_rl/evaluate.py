@@ -147,8 +147,8 @@ def main():
             if trained_offset else None
     if args.wait and not args.decision_layer:
         parser.error('--wait is part of --decision-layer')
-    if args.body_check and (not args.decision_layer or args.scan_tracks):
-        parser.error('--body-check is part of --decision-layer (not with --scan-tracks yet)')
+    if args.body_check and not args.decision_layer:
+        parser.error('--body-check is part of --decision-layer')
     if args.scan_tracks and not args.decision_layer:
         parser.error('--scan-tracks is how --decision-layer sees pedestrians')
     if args.decision_layer and args.subgoal_agent:
@@ -200,7 +200,7 @@ def main():
     elif args.decision_layer:
         if args.scan_tracks:
             from cash_rl.tracks import ScanDecisionLayer
-            env = ScanDecisionLayer(env, wait=args.wait)
+            env = ScanDecisionLayer(env, wait=args.wait, body_check=args.body_check)
         else:
             from cash_rl.decision import DecisionLayer
             env = DecisionLayer(env, wait=args.wait, body_check=args.body_check)
