@@ -465,6 +465,7 @@ def main():
     parser.add_argument('--camera', default='chase', choices=['chase', 'top'])
     parser.add_argument('--percent', type=int, default=100, help='resolution percentage')
     parser.add_argument('--frames-dir', help='render the whole animation as PNGs here')
+    parser.add_argument('--video', help='render the whole animation to this .mp4 (H.264)')
     args = parser.parse_args(argv)
 
     data = json.loads(Path(args.scene).read_text())
@@ -495,6 +496,17 @@ def main():
             scene.render.filepath = str(out_dir / f'test_{args.camera}_{f:05d}.png')
             bpy.ops.render.render(write_still=True)
             print('rendered', scene.render.filepath)
+    if args.video:
+        settings = scene.render.image_settings
+        if hasattr(settings, 'media_type'):  # Blender 5: video is its own media type
+            settings.media_type = 'VIDEO'
+        settings.file_format = 'FFMPEG'
+        scene.render.ffmpeg.format = 'MPEG4'
+        scene.render.ffmpeg.codec = 'H264'
+        scene.render.ffmpeg.constant_rate_factor = 'HIGH'
+        scene.render.filepath = args.video
+        bpy.ops.render.render(animation=True)
+        print('wrote', args.video)
     if args.frames_dir:
         scene.render.filepath = str(Path(args.frames_dir).resolve()) + '/frame_'
         scene.render.use_overwrite = False

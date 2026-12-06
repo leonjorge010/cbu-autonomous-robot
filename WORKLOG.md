@@ -3,6 +3,49 @@
 What was done on each work day, newest first. Add a new `## YYYY-MM-DD` section at the top
 for each session: what changed, results with numbers, and what's still open.
 
+## 2026-12-05
+
+Branch `presentation` (off `scan-body-check`, local only). The professor asked for a 3D model of
+an engineering-building floor and a video of the trained bot navigating it, for the presentation
+on **Wed 2026-12-09**. Blender chosen over Gazebo for looks.
+
+**Housekeeping.** Committed the scan-track work (`f027eee` on `scan-body-check`, with the 11-20
+entry below) and the keep-out shading in `view_env` on `main` (`83dac25`). Neither is pushed.
+
+**Pipeline** (motion is a real closed-loop rollout; Blender only replays it):
+1. `src/cash_rl/tools/export_trajectory.py`: la15 + rule/wait/body check from one layout door to
+   another, writing pose, pedestrians, goal, subgoal and the 36 observed ranges per 0.1 s step to
+   JSON. `--tries` keeps the first seed that succeeds with ≥2 pedestrians within 1.5 m and prints
+   every seed tried. First run: `runs/video/elevator1_to_226.json`, `tegr_ppo_la15_s0`,
+   elevator 1 → TEGR 226 (50.7 m), **6 pedestrians** (with 4 the robot rarely meets anyone over
+   ~140 m of corridor; label the video accordingly). Seed 0 timed out; seed 1 succeeded in 103 s,
+   3 pedestrians within 1.5 m (closest 0.78 m).
+2. `src/cash_sim/tools/blender/prepare_scene.py`: layout YAML + run → `runs/video/scene.json`
+   (Blender's Python has no PyYAML). Places 21 doors in their walls (`tegr_216` faces an opening and
+   is skipped), a 3 m grid of 49 ceiling lights, and a chase camera trailing the robot along its
+   driven path (so it stays in the corridor around corners).
+3. `src/cash_sim/tools/blender/build_scene.py`, run by `blender.sh` (Windows Blender 5.3 headless
+   via WSL interop): building as a solid block with the corridors cut out, floor, ceiling with
+   light panels, doors with room signs, elevators, robot to URDF dimensions, walking pedestrians,
+   LiDAR beams, goal, subgoal, trail, chase and top cameras. `--render F,...` for test PNGs,
+   `--video X.mp4` (needs even dimensions: `--percent 40` works, 33 doesn't), `--frames-dir`.
+
+**Render speed.** Windows sees only an Intel Iris Xe: no NVIDIA device or driver, despite
+CLAUDE.md's RTX 4060 (Ashlyn to check the laptop's GPU mode). So EEVEE only, no GPU Cycles. Preview
+`C:\Users\adavi\Videos\cash_preview.mp4` (768×432, 1286 frames, 54 s at 2× playback) took ~38 min,
+~2.1 s/frame. A full 1080p render will need an overnight run (4 h+); consider fewer samples.
+A copy of the scene is in `C:\Users\adavi\Documents\cash_video\floor2.blend`, for looking around only:
+the scripts rebuild it from scratch.
+
+**Next**
+1. Ashlyn's photos (floor, wall, classroom door with sign, elevators, atrium railing; tape-measure a
+   corridor width to check the ±2–5% scale) → textures in `build_scene.py`.
+2. Lighting (walls still flat/gray), a better opening shot (robot starts against the elevator wall),
+   an angled aerial fly-in instead of the flat top view, maybe a longer route around the U
+   (e.g. TEGR 205 → 221).
+3. Ashlyn's feedback on the preview (camera, beams, speed, people).
+4. Overnight final render Monday; video edit and slides Tuesday.
+
 ## 2026-11-20
 
 **3-seed baseline (step 1), `runs/queue_base3.txt`, all 13 jobs OK.** Rule + wait + body check,

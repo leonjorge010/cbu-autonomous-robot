@@ -6,7 +6,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 SCENE=$(wslpath -w "$(realpath "$1")"); BLEND=$(wslpath -w "$(realpath -m "$2")"); shift 2
 ARGS=()
 while [ $# -gt 0 ]; do
-    case "$1" in --frames-dir) ARGS+=("$1" "$(wslpath -w "$(realpath -m "$2")")"); shift 2;;
+    case "$1" in --frames-dir|--video) ARGS+=("$1" "$(wslpath -w "$(realpath -m "$2")")"); shift 2;;
                  *) ARGS+=("$1"); shift;; esac
 done
 "$BLENDER" --background --factory-startup --python "$(wslpath -w "$HERE/build_scene.py")" \
