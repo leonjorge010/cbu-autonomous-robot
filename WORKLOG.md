@@ -3,6 +3,60 @@
 What was done on each work day, newest first. Add a new `## YYYY-MM-DD` section at the top
 for each session: what changed, results with numbers, and what's still open.
 
+## 2026-12-06
+
+Blender scene made to look like the real floor, from Ashlyn's 56 photos
+(`OneDrive\Pictures\Engineering_Second_Floor`) and 5.5 min walkthrough video
+(`Videos\Engineering_Second_Floor`: Stair 1 → south hall to 205 and back → west hall → north
+hall to 221/Elevator 2 → back to Stair 1; OpenCV reads the .MOV upside down, rotate 180°).
+
+- `tools/blender/make_textures.py PHOTO_DIR OUT_DIR`: tileable textures (lighting flattened,
+  cross-faded seams) for the polished concrete floor (desaturated: the phone shot it warm),
+  learning-zone carpet, charcoal line wallcovering, Learning Zone 3's triangle mosaic, and a
+  drawn white egg-crate grille. `build_scene.py` reads them from `textures/` next to SCENE.json
+  (copy them, Windows Blender can't follow a WSL symlink); missing ones fall back to flat color.
+- `build_scene.py`: open black ceiling at 3.3 m (walls 3.4 m) with grey ducts/pipes and a
+  hanging linear LED strip along each hall; teal duct, orange cable tray and red pipe in the
+  north hall east of x = 36; white ceilings with downlights over the Stair 1 lobby and the
+  learning zones; grille on the atrium side of the west hall and the north hall west of LZ4;
+  mosaic on the LZ3 block; carpet in the learning zones; Stair 1 is now an open well with a
+  slatted black railing and maple cap instead of a solid block; maple doors with a narrow
+  window in a charcoal floor-to-ceiling surround, navy restroom doors; AgX Medium High
+  Contrast; lights dimmed under white ceilings (the lobby blew out).
+- `prepare_scene.py`: chase camera looks 1.8 m ahead (was 1.2 m), nearer while it's still close
+  behind at the start so the robot is in the first frame; lens 20 mm (was 22).
+- Test stills ~3 s each at 40%. Preview `C:\Users\adavi\Videos\cash_preview_v2.mp4` (40%).
+
+Afternoon, after Ashlyn's review of preview v2:
+- The triangle mosaic is on the map-west wall of the west hall beside LZ3 (behind a bar
+  counter with stools), not on the LZ3 block; that block is a maple partition with a TV.
+- The goal's door is drawn open: `prepare_scene.py` cuts a 1.0 × 1.4 m doorway into the room
+  behind it and puts the goal ring/beacon 0.7 m inside (the robot still stops at the corridor
+  goal, as trained).
+- Furniture from `tools/blender/furniture.yaml` (positions ESTIMATED from photos and video
+  timestamps, notes say which): 6 lit maple display cases, a maple/navy bench niche, the
+  restroom drinking fountains, the LZ3 mosaic counter and stools, Elevator 2's navy panel
+  (`navy_panel.jpg`), the lime column, the lobby couch and armchair, black CBU and blue
+  recycling bins, round tables with 4 chairs on a 2.8 m grid in each learning zone.
+  `prepare_scene.py` drops any item the recorded run's robot (0.33 m) or pedestrians (0.25 m)
+  come too close to, and writes `furniture_check.png` (labeled top view) next to scene.json.
+- `build_scene.py --look X,Y,Z,TX,TY,TZ` renders extra stills from anywhere (to check
+  furniture off the robot's route). Preview `C:\Users\adavi\Videos\cash_preview_v3.mp4`.
+
+Evening, after Ashlyn approved v3 (mosaic wall confirmed):
+- Goal door closed again, per Ashlyn: the open door and doorway cut are removed; the goal
+  ring/beacon stands at the run's goal, in the hall in front of 226.
+- `build_scene.py --tour`: a 106 s walk-through of the whole floor (`TOUR` waypoints and
+  look stops: Elevator 1, Stair 1 lobby, LZ2, south hall to 205 and back, LZ3 and the
+  mosaic, 226 and the goal, LZ4, Elevator 2, 221), robot/pedestrians/trail hidden. Path
+  checked at ≥0.46 m from every wall. `C:\Users\adavi\Videos\cash_tour.mp4` (40%).
+- Washed-out walls: area lights 500/100 W → 130/40 W (`LIGHT_ENERGY`, `LIGHT_ENERGY_WHITE`);
+  AgX had pushed the cream walls to white. Narrowing the light spread didn't help.
+
+Open: photo names `tegr202b`/`tegr203a` (south wall, across from the restrooms) aren't in the
+layout; furniture positions need Ashlyn's check; LiDAR beams were recorded without furniture,
+so a beam can pass through a display case or bin.
+
 ## 2026-12-05
 
 Branch `presentation` (off `scan-body-check`, local only). The professor asked for a 3D model of

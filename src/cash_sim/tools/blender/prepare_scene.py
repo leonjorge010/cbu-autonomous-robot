@@ -2,13 +2,15 @@
 
     python3 src/cash_sim/tools/blender/prepare_scene.py \
         src/cash_sim/worlds/cbu_floor2_layout.yaml runs/video/elevator1_to_226.json \
-        runs/video/scene.json
+        runs/video/scene.json [FURNITURE.yaml]
 
 Blender's Python has no PyYAML, so the layout is converted here. Also done here
 (numpy is easier than bpy for it): each door is placed where a ray from its
 corridor point along its yaw meets the wall, and a chase-camera path that
 trails the robot along the route it has already driven, so the camera stays
-inside the corridor around corners.
+inside the corridor around corners. Furniture (FURNITURE.yaml, default furniture.yaml
+next to this script) is placed against its walls and checked against the recorded run;
+furniture_check.png next to the output shows where everything went.
 """
 import json
 from pathlib import Path
@@ -19,8 +21,9 @@ import yaml
 
 CAMERA_BACK = 2.6      # m behind the robot, measured along its driven path
 CAMERA_HEIGHT = 2.1    # m
-CAMERA_MAX_HEIGHT = 2.7  # below the 2.9 m ceiling
-TARGET_AHEAD = 1.2     # m ahead of the robot the camera looks at
+CAMERA_MAX_HEIGHT = 2.7  # below the LED strips (2.95 m) and ducts
+TARGET_AHEAD = 1.8     # m ahead of the robot the camera looks at
+TARGET_HEIGHT = 0.6    # m; low enough to keep the robot in frame, high enough to see the ceiling
 SMOOTH_STEPS = 15      # moving-average window for camera and target (1.5 s)
 NO_DOOR = ('learning_zone', 'stair')  # open areas, not doors
 
@@ -75,6 +78,128 @@ def place_doors(layout, edges):
             'facing': float(np.arctan2(y - hit[1], x - hit[0])),
             'tangent': tangent.round(5).tolist()})
     return doors
+
+
+# Footprints (width along the wall or the item's front, depth out from the wall or front to
+# back), meters. Used for placement and for the clearance check against the recorded run.
+FURNITURE_SIZE = {
+    'display_case': (1.1, 0.06), 'bench_niche': (2.0, 0.5), 'fountain': (1.2, 0.45),
+    'mosaic_counter': (None, 0.8), 'accent_panel': (2.0, 0.05), 'lime_column': (0.4, 0.4),
+    'couch': (2.0, 0.85), 'armchair': (0.85, 0.85), 'bin_black': (0.45, 0.4),
+    'bin_blue': (0.45, 0.4), 'table': (2.0, 2.0)}
+ROBOT_RADIUS = 0.33        # half the footprint diagonal
+PEDESTRIAN_RADIUS = 0.25
+
+
+def footprint(center, facing, width, depth):
+    """Corners of a width x depth rectangle centered at center, front facing `facing`."""
+    f = np.array([np.cos(facing), np.sin(facing)])
+    t = np.array([-f[1], f[0]])
+    c = np.asarray(center, dtype=float)
+    return np.array([c + sx * t * width / 2 + sy * f * depth / 2
+                     for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+
+
+def distance_to_rect(points, corners):
+    """Distance from each point to the rectangle (0 inside)."""
+    c = corners.mean(axis=0)
+    u = corners[1] - corners[0]
+    v = corners[3] - corners[0]
+    hu, hv = np.linalg.norm(u) / 2, np.linalg.norm(v) / 2
+    u, v = u / np.linalg.norm(u), v / np.linalg.norm(v)
+    d = points - c
+    du = np.maximum(np.abs(d @ u) - hu, 0)
+    dv = np.maximum(np.abs(d @ v) - hv, 0)
+    return np.hypot(du, dv)
+
+
+def place_furniture(spec, layout, edges, run):
+    """Resolve furniture.yaml into centers/facings, drop items in the recorded run's way."""
+    items = []
+    for item in spec.get('wall', []):
+        x, y, yaw = item['wall']
+        hit, _ = ray_hit(edges, np.array([x, y], dtype=float), yaw)
+        if hit is None:
+            print(f"warning: no wall for {item['kind']} at {item['wall']}", file=sys.stderr)
+            continue
+        facing = float(yaw + np.pi)  # front faces back into the corridor
+        width, depth = FURNITURE_SIZE[item['kind']]
+        width = item.get('width', width)
+        center = hit + depth / 2 * np.array([np.cos(facing), np.sin(facing)])
+        items.append({'kind': item['kind'], 'center': center.tolist(), 'facing': facing,
+                      'width': width, 'depth': depth, 'wall': hit.tolist(),
+                      'note': item.get('note', '')})
+    for item in spec.get('at', []):
+        x, y, yaw = item['at']
+        width, depth = FURNITURE_SIZE[item['kind']]
+        items.append({'kind': item['kind'], 'center': [x, y], 'facing': float(yaw),
+                      'width': width, 'depth': depth, 'note': item.get('note', '')})
+    tables = spec.get('learning_zone_tables')
+    if tables:
+        pitch, margin = tables['pitch'], tables['margin']
+        for name, (a, b, c, d) in layout.get('keepout', {}).items():
+            if not name.startswith('learning_zone'):
+                continue
+            for x in np.arange(a + margin, c - margin + 1e-6, pitch):
+                for y in np.arange(b + margin, d - margin + 1e-6, pitch):
+                    items.append({'kind': 'table', 'center': [float(x), float(y)],
+                                  'facing': 0.0, 'width': 2.0, 'depth': 2.0, 'note': name})
+
+    # Tables only where the whole footprint is open floor (not in a wall or the LZ3 block).
+    from matplotlib.path import Path as MplPath
+    fs = layout['free_space']
+    outer = MplPath(fs['outer'])
+    holes = [MplPath(h) for h in fs.get('holes', [])]
+
+    def on_floor(corners):
+        pts = np.vstack([corners, corners.mean(axis=0)])
+        return outer.contains_points(pts).all() and not any(
+            h.contains_points(pts).any() or h.intersects_path(MplPath(corners), filled=True)
+            for h in holes)
+    items = [it for it in items if it['kind'] != 'table' or on_floor(
+        footprint(it['center'], it['facing'], it['width'], it['depth']))]
+
+    robot = np.array([f['robot'][:2] for f in run['frames']])
+    peds = np.array([p for f in run['frames'] for p in f['pedestrians']]).reshape(-1, 2)
+    kept = []
+    for it in items:
+        corners = footprint(it['center'], it['facing'], it['width'], it['depth'])
+        d_robot = distance_to_rect(robot, corners).min()
+        d_ped = distance_to_rect(peds, corners).min() if len(peds) else np.inf
+        if d_robot < ROBOT_RADIUS or d_ped < PEDESTRIAN_RADIUS:
+            print(f"warning: dropped {it['kind']} ({it['note']}): the run's robot came within "
+                  f'{d_robot:.2f} m, a pedestrian within {d_ped:.2f} m', file=sys.stderr)
+            continue
+        it['corners'] = corners.round(4).tolist()
+        kept.append(it)
+    return kept
+
+
+def furniture_check(path, layout, doors, furniture, run):
+    """Top view of the layout with every furniture item labeled, to check placements."""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    fs = layout['free_space']
+    fig, ax = plt.subplots(figsize=(13, 15))
+    for loop in [fs['outer']] + fs.get('holes', []):
+        p = np.array(loop + [loop[0]])
+        ax.plot(p[:, 0], p[:, 1], 'k-', lw=0.7)
+    for d in doors:
+        ax.annotate(d['label'] or d['name'], d['center'], fontsize=6, color='0.4')
+    robot = np.array([f['robot'][:2] for f in run['frames']])
+    ax.plot(robot[:, 0], robot[:, 1], color='tab:blue', lw=0.8, alpha=0.6)
+    colors = {'display_case': 'tab:orange', 'couch': 'navy', 'armchair': 'navy',
+              'bin_black': 'k', 'bin_blue': 'tab:blue', 'table': '0.6'}
+    for it in furniture:
+        c = np.array(it['corners'] + it['corners'][:1])
+        ax.fill(c[:, 0], c[:, 1], color=colors.get(it['kind'], 'tab:green'), alpha=0.7)
+        if it['kind'] != 'table':
+            ax.annotate(it['kind'], it['center'], fontsize=6, color='tab:red',
+                        xytext=(3, 3), textcoords='offset points')
+    ax.set_aspect('equal')
+    ax.grid(True, lw=0.3)
+    fig.savefig(path, dpi=80, bbox_inches='tight')
 
 
 def smooth(points, window):
@@ -139,33 +264,43 @@ def chase_camera(poses, edges):
         else:
             cam[i] = np.array([np.interp(back, s, xy[:, 0]), np.interp(back, s, xy[:, 1])])
     heading = np.stack([np.cos(poses[:, 2]), np.sin(poses[:, 2])], axis=1)
-    target = xy + TARGET_AHEAD * heading
+    # While the camera is still close behind (the start), look nearer so the robot is in shot.
+    near = np.clip(np.hypot(*(cam - xy).T) / CAMERA_BACK, 0.3, 1.0)
+    target = xy + (TARGET_AHEAD * near)[:, None] * heading
     cam, target = smooth(cam, SMOOTH_STEPS), smooth(target, SMOOTH_STEPS)
     # Rise while the camera is still close to the robot at the start, so it looks down on it.
     gap = np.hypot(*(cam - xy).T)
     height = np.minimum(CAMERA_HEIGHT + np.clip(CAMERA_BACK - gap, 0, None) * 0.6, CAMERA_MAX_HEIGHT)
     return (np.column_stack([cam, height]).round(4).tolist(),
-            np.column_stack([target, np.full(len(target), 0.6)]).round(4).tolist())
+            np.column_stack([target, np.full(len(target), TARGET_HEIGHT)]).round(4).tolist())
 
 
 def main():
-    if len(sys.argv) != 4:
+    if len(sys.argv) not in (4, 5):
         sys.exit(__doc__)
     layout = yaml.safe_load(Path(sys.argv[1]).read_text())
     run = json.loads(Path(sys.argv[2]).read_text())
+    out = Path(sys.argv[3])
+    furniture_yaml = Path(sys.argv[4]) if len(sys.argv) == 5 else \
+        Path(__file__).with_name('furniture.yaml')
     edges = polygon_edges(layout['free_space'])
     poses = np.array([f['robot'] for f in run['frames']])
     camera, target = chase_camera(poses, edges)
+    doors = place_doors(layout, edges)
+    furniture = place_furniture(yaml.safe_load(furniture_yaml.read_text()), layout, edges, run)
     scene = {
         'free_space': layout['free_space'],
         'keepout': layout.get('keepout', {}),
-        'doors': place_doors(layout, edges),
+        'doors': doors,
+        'furniture': furniture,
         'run': run,
         'camera': camera, 'camera_target': target,
         'lights': ceiling_lights(layout['free_space'], edges),
     }
-    Path(sys.argv[3]).write_text(json.dumps(scene))
-    print(f'wrote {sys.argv[3]}: {len(scene["doors"])} doors, {len(poses)} steps')
+    out.write_text(json.dumps(scene))
+    furniture_check(out.with_name('furniture_check.png'), layout, doors, furniture, run)
+    print(f'wrote {out}: {len(doors)} doors, {len(furniture)} furniture items, '
+          f'{len(poses)} steps')
 
 
 if __name__ == '__main__':
