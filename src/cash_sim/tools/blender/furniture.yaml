@@ -20,8 +20,9 @@ wall:
   - {kind: display_case, wall: [38.0, 60.0, -1.5708], note: 'north hall, video 4:25'}
   # Maple seat niche with navy upholstery (video 1:35).
   - {kind: bench_niche, wall: [47.8, 12.0, -1.5708], note: 'south hall near 204/205'}
-  # Drinking fountains between the restroom doors (photo restroom_facing-restroom_men_and_women).
-  - {kind: fountain, wall: [24.0, 12.0, 1.5708], note: 'between the restrooms'}
+  # Drinking fountains on the back wall of the indent between the restroom doors, which face
+  # each other across it (photo restroom_facing-restroom_men_and_restroom_women; Ashlyn 12-06).
+  - {kind: fountain, wall: [26.6, 13.0, 1.5708], note: 'back wall of the restroom indent'}
   # Bar counter and stools in front of the triangle mosaic (photo tegr214_facing-learningzone3).
   - {kind: mosaic_counter, wall: [14.05, 39.45, 3.1416], width: 4.6, note: 'west wall by LZ3'}
   # Navy geometric panel in a maple frame (photo elevator2_facing-map_east_accent_wall).

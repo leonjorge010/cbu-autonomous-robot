@@ -10,7 +10,9 @@ corridor point along its yaw meets the wall, and a chase-camera path that
 trails the robot along the route it has already driven, so the camera stays
 inside the corridor around corners. Furniture (FURNITURE.yaml, default furniture.yaml
 next to this script) is placed against its walls and checked against the recorded run;
-furniture_check.png next to the output shows where everything went.
+furniture_check.png next to the output shows where everything went. The traced walls have
+small jogs (photo tracing); the wall behind each door, elevator and fountain is straightened
+so nothing cuts through them (render only: the sim's map is unchanged).
 """
 import json
 from pathlib import Path
@@ -61,9 +63,19 @@ def door_label(name):
     return {'restroom_men': 'MEN', 'restroom_women': 'WOMEN'}.get(name, '')
 
 
+# Render-only door positions (corridor point, yaw toward the wall) where the layout's goal
+# point doesn't say which wall the door is in: the restroom doors face each other across
+# the indent between them, with the drinking fountains on its back wall (photo
+# restroom_facing-restroom_men_and_restroom_women).
+RENDER_DOOR_POSES = {'restroom_men': (25.6, 14.3, np.pi), 'restroom_women': (27.6, 14.3, 0.0)}
+FLATTEN_HALF_WIDTH = {'door': 0.6, 'elevator': 0.95, 'fountain': 0.7}
+FLATTEN_DEPTH = 0.45  # only straighten jogs shallower than this (not real openings)
+
+
 def place_doors(layout, edges):
     doors = []
     for name, (x, y, yaw) in layout['doors'].items():
+        x, y, yaw = RENDER_DOOR_POSES.get(name, (x, y, yaw))
         if name.startswith(NO_DOOR):
             continue
         hit, tangent = ray_hit(edges, np.array([x, y], dtype=float), yaw)
@@ -173,6 +185,77 @@ def place_furniture(spec, layout, edges, run):
         it['corners'] = corners.round(4).tolist()
         kept.append(it)
     return kept
+
+
+def flatten_wall(loops, point, n, half_width, depth=FLATTEN_DEPTH):
+    """Straighten the wall around point (on the wall, n toward the corridor) over
+    +-half_width: the polygon's vertices there are replaced by a straight face at the
+    depth of the wall either side. Edits loops in place; returns how far the face moved
+    toward the corridor, or None if the wall there has a real opening (left as is)."""
+    point, n = np.asarray(point, dtype=float), np.asarray(n, dtype=float)
+    t = np.array([-n[1], n[0]])
+    best = None
+    for li, loop in enumerate(loops):
+        p = np.asarray(loop, dtype=float)
+        ab = np.roll(p, -1, axis=0) - p
+        s = np.clip(((point - p) * ab).sum(1) / (ab * ab).sum(1), 0, 1)
+        dist = np.hypot(*(p + s[:, None] * ab - point).T)
+        i = int(dist.argmin())
+        if best is None or dist[i] < best[0]:
+            best = (dist[i], li, i)
+    _, li, i = best
+    p = np.asarray(loops[li], dtype=float)
+    p = np.roll(p, len(p) // 2 - i, axis=0)  # nearest edge mid-list: no wrap-around
+    i = len(p) // 2
+    along, out = (p - point) @ t, (p - point) @ n
+    inside = (np.abs(along) < half_width) & (np.abs(out) < depth)
+    if not (inside[i] or inside[i + 1]):
+        return 0.0  # one straight edge spans the zone already
+    a = i if inside[i] else i + 1
+    b = i + 1 if inside[i + 1] else i
+    while inside[a - 1]:
+        a -= 1
+    while inside[b + 1]:
+        b += 1
+
+    def crossing(k, j):  # k inside the zone, j outside
+        if abs(along[j]) < half_width:
+            return None  # the wall turns away deeper than a jog: an opening
+        f = (np.sign(along[j]) * half_width - along[k]) / (along[j] - along[k])
+        return p[k] + f * (p[j] - p[k])
+    c0, c1 = crossing(a, a - 1), crossing(b, b + 1)
+    if c0 is None or c1 is None:
+        return None
+    d = max((c0 - point) @ n, (c1 - point) @ n)
+
+    def face(c):
+        return point + t * ((c - point) @ t) + n * d
+    new = [np.round(v, 4) for v in list(p[:a]) + [c0, face(c0), face(c1), c1] + list(p[b + 1:])]
+    loops[li][:] = [v.tolist() for k, v in enumerate(new)  # no zero-length edges
+                    if np.hypot(*(v - new[k - 1])) > 1e-3]
+    return float(d)
+
+
+def flatten_walls(layout, doors, furniture):
+    """flatten_wall behind every door, elevator and fountain; moves them onto the new face."""
+    fs = layout['free_space']
+    loops = [fs['outer']] + fs.get('holes', [])
+    for d in doors:
+        n = np.array([np.cos(d['facing']), np.sin(d['facing'])])
+        moved = flatten_wall(loops, d['center'], n, FLATTEN_HALF_WIDTH[d['kind']])
+        if moved is None:
+            print(f"warning: wall behind {d['name']} not straightened", file=sys.stderr)
+        elif moved:
+            d['center'] = (np.array(d['center']) + n * moved).round(4).tolist()
+    for it in furniture:
+        if it['kind'] not in FLATTEN_HALF_WIDTH:
+            continue
+        n = np.array([np.cos(it['facing']), np.sin(it['facing'])])
+        moved = flatten_wall(loops, it['wall'], n, FLATTEN_HALF_WIDTH[it['kind']])
+        if moved:
+            for key in ('center', 'wall'):
+                it[key] = (np.array(it[key]) + n * moved).tolist()
+            it['corners'] = (np.array(it['corners']) + n * moved).round(4).tolist()
 
 
 def furniture_check(path, layout, doors, furniture, run):
@@ -288,6 +371,7 @@ def main():
     camera, target = chase_camera(poses, edges)
     doors = place_doors(layout, edges)
     furniture = place_furniture(yaml.safe_load(furniture_yaml.read_text()), layout, edges, run)
+    flatten_walls(layout, doors, furniture)  # last: edits the polygon the others ray-cast
     scene = {
         'free_space': layout['free_space'],
         'keepout': layout.get('keepout', {}),

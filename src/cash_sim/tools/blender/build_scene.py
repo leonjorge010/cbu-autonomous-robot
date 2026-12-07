@@ -365,11 +365,12 @@ def build_doors(scene_data, col):
         rot = d['facing'] + math.pi / 2  # box x axis along the wall
         t = Vector((math.cos(rot), math.sin(rot), 0))
         if d['kind'] == 'elevator':
-            box(d['name'] + '_frame', (1.4, 0.06, 2.3), at(c, n, t, 0.01, 0, 1.15),
+            # Wider and taller than a classroom door (photo elevator2_facing-elevator2).
+            box(d['name'] + '_frame', (1.75, 0.06, 2.45), at(c, n, t, 0.01, 0, 1.225),
                 col, steel, rot)
             for side in (-1, 1):
-                box(d['name'] + f'_panel{side}', (0.58, 0.04, 2.15),
-                    at(c, n, t, 0.04, side * 0.3, 1.075), col, steel, rot)
+                box(d['name'] + f'_panel{side}', (0.66, 0.04, 2.3),
+                    at(c, n, t, 0.04, side * 0.335, 1.15), col, steel, rot)
             continue
         restroom = d['name'].startswith('restroom')
         if not restroom:
@@ -385,7 +386,9 @@ def build_doors(scene_data, col):
             box(d['name'] + '_glass', (0.15, 0.014, 1.48), at(c, n, t, 0.062, 0.12, 1.2),
                 col, glass, rot)
         if d['label']:
-            px, py, _ = at(c, n, t, 0.02, 0.8, 0)
+            # Restroom signs: beside the door toward the back of their indent (+y).
+            along = (0.6 if t.y > 0 else -0.6) if restroom else 0.8
+            px, py, _ = at(c, n, t, 0.02, along, 0)
             box(d['name'] + '_sign', (0.30, 0.02, 0.18), (px, py, 1.5), col, sign, rot)
             bpy.ops.object.text_add(location=(px + n.x * 0.012, py + n.y * 0.012, 1.5))
             txt = bpy.context.object

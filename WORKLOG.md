@@ -52,6 +52,13 @@ Evening, after Ashlyn approved v3 (mosaic wall confirmed):
   checked at ≥0.46 m from every wall. `C:\Users\adavi\Videos\cash_tour.mp4` (40%).
 - Washed-out walls: area lights 500/100 W → 130/40 W (`LIGHT_ENERGY`, `LIGHT_ENERGY_WHITE`);
   AgX had pushed the cream walls to white. Narrowing the light spread didn't help.
+- From Ashlyn's tour review: `prepare_scene.py` straightens the traced wall behind each
+  door (±0.6 m), elevator (±0.95 m) and fountain (`flatten_walls`; render only, jogs under
+  0.45 m): elevators sat in 0.9 m notches that hid their sides, and wall jogs cut through
+  205 and 221 (228b is a real opening, left alone). Elevators 1.75 × 2.45 m (were 1.4 × 2.3).
+  Restroom doors face each other across the indent between them, fountains on its back wall
+  (`RENDER_DOOR_POSES`, photo restroom_facing-restroom_men_and_restroom_women).
+  Tour re-rendered: `C:\Users\adavi\Videos\cash_tour_v2.mp4`.
 
 Open: photo names `tegr202b`/`tegr203a` (south wall, across from the restrooms) aren't in the
 layout; furniture positions need Ashlyn's check; LiDAR beams were recorded without furniture,
