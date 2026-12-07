@@ -3,6 +3,21 @@
 What was done on each work day, newest first. Add a new `## YYYY-MM-DD` section at the top
 for each session: what changed, results with numbers, and what's still open.
 
+## 2026-12-07
+
+Tape measurements (Ashlyn, at the hall entrances, not counting indents/doorways): south hall
+(202→205) 7'10" = 2.39 m, west hall (230→226) 10' = 3.05 m, north hall assumed = south.
+Doors 3'6" × 8' = 1.067 × 2.438 m.
+- Traced map (`cbu_floor2_layout.yaml`) is narrower by a roughly constant ~0.1 m, not a
+  scale error: south 2.25–2.30 m, west 2.93–2.97 m, north 2.10–2.23 m (0.15–0.2 m short).
+  Likely the floor-plan's thick wall lines eating into the traced corridors. Conservative
+  for the robot (it trained in slightly narrower halls), so the map is left as is; widening
+  the Blender walls alone would make the recorded LiDAR beams stop short of them.
+- `build_scene.py`: doors 1.067 × 2.438 m (`DOOR_WIDTH`, `DOOR_HEIGHT`; were 0.92 × 2.12),
+  elevators 2.6 m tall frames, signs moved out past the wider frames.
+- Tour: LZ3 stop now looks into LZ3 from its south opening instead of at the partition
+  (v3 showed 3 s of maple wall).
+
 ## 2026-12-06
 
 Blender scene made to look like the real floor, from Ashlyn's 56 photos

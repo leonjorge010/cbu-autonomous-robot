@@ -28,6 +28,8 @@ WALL_HEIGHT = 3.4
 CEILING_HEIGHT = 3.3      # open (black, exposed services) ceiling in the halls
 SOFFIT_HEIGHT = 3.0       # white drywall ceiling: Stair 1 lobby, learning zones
 LED_HEIGHT = 2.95         # the linear LED strip hanging down each hall
+DOOR_WIDTH = 1.067        # 3'6" (tape-measured 2026-12-06)
+DOOR_HEIGHT = 2.438       # 8'
 TEXTURES = None           # textures/ next to SCENE.json (make_textures.py), set in main()
 # Hall center lines (layout frame), for the LED strip and the ducts above it.
 HALLS = {'south': ((12.9, 11.95), (50.9, 11.95)),
@@ -366,28 +368,29 @@ def build_doors(scene_data, col):
         t = Vector((math.cos(rot), math.sin(rot), 0))
         if d['kind'] == 'elevator':
             # Wider and taller than a classroom door (photo elevator2_facing-elevator2).
-            box(d['name'] + '_frame', (1.75, 0.06, 2.45), at(c, n, t, 0.01, 0, 1.225),
+            box(d['name'] + '_frame', (1.75, 0.06, 2.6), at(c, n, t, 0.01, 0, 1.3),
                 col, steel, rot)
             for side in (-1, 1):
-                box(d['name'] + f'_panel{side}', (0.66, 0.04, 2.3),
-                    at(c, n, t, 0.04, side * 0.335, 1.15), col, steel, rot)
+                box(d['name'] + f'_panel{side}', (0.66, 0.04, 2.45),
+                    at(c, n, t, 0.04, side * 0.335, 1.225), col, steel, rot)
             continue
         restroom = d['name'].startswith('restroom')
         if not restroom:
             box(d['name'] + '_surround', (2.2, 0.02, WALL_HEIGHT),
                 at(c, n, t, 0.005, 0, WALL_HEIGHT / 2), col, accent, rot)
-        box(d['name'] + '_frame', (1.02, 0.06, 2.18), at(c, n, t, 0.02, 0, 1.09), col,
+        fw, fh = DOOR_WIDTH + 0.1, DOOR_HEIGHT + 0.05
+        box(d['name'] + '_frame', (fw, 0.06, fh), at(c, n, t, 0.02, 0, fh / 2), col,
             frame, rot)
-        box(d['name'] + '_panel', (0.92, 0.04, 2.12), at(c, n, t, 0.04, 0, 1.06),
-            col, navy if restroom else maple, rot)
+        box(d['name'] + '_panel', (DOOR_WIDTH, 0.04, DOOR_HEIGHT),
+            at(c, n, t, 0.04, 0, DOOR_HEIGHT / 2), col, navy if restroom else maple, rot)
         if not restroom:
-            box(d['name'] + '_window', (0.20, 0.012, 1.55), at(c, n, t, 0.06, 0.12, 1.2),
+            box(d['name'] + '_window', (0.22, 0.012, 1.8), at(c, n, t, 0.06, 0.14, 1.4),
                 col, frame, rot)
-            box(d['name'] + '_glass', (0.15, 0.014, 1.48), at(c, n, t, 0.062, 0.12, 1.2),
+            box(d['name'] + '_glass', (0.17, 0.014, 1.73), at(c, n, t, 0.062, 0.14, 1.4),
                 col, glass, rot)
         if d['label']:
             # Restroom signs: beside the door toward the back of their indent (+y).
-            along = (0.6 if t.y > 0 else -0.6) if restroom else 0.8
+            along = (0.78 if t.y > 0 else -0.78) if restroom else 0.85
             px, py, _ = at(c, n, t, 0.02, along, 0)
             box(d['name'] + '_sign', (0.30, 0.02, 0.18), (px, py, 1.5), col, sign, rot)
             bpy.ops.object.text_add(location=(px + n.x * 0.012, py + n.y * 0.012, 1.5))
@@ -759,8 +762,9 @@ TOUR = [('go', (12.0, 12.0)), ('look', 180, 2.5),               # Elevator 1, 20
         ('go', (11.0, 15.5)), ('look', 180, 3.0),               # Stair 1 lobby
         ('go', (12.6, 12.3)), ('go', (34.0, 11.9)), ('look', 90, 3.0),  # Learning Zone 2
         ('go', (48.8, 11.9)), ('look', 180, 1.0),               # 205, turn around
-        ('go', (14.05, 12.6)), ('go', (14.05, 39.0)),
-        ('look', 0, 3.0), ('look', 180, 3.0),                   # Learning Zone 3, mosaic
+        ('go', (14.05, 12.6)), ('go', (14.05, 35.0)),
+        ('look', 15, 3.0),                                      # into LZ3, past its partition
+        ('go', (14.05, 39.0)), ('look', 180, 3.0),              # mosaic
         ('go', (14.05, 59.2)), ('go', (16.6, 59.5)), ('look', 145, 3.0),  # 226 + goal
         ('go', (30.0, 59.5)), ('look', -90, 3.0),               # Learning Zone 4
         ('go', (43.0, 59.6)), ('look', -90, 2.5),               # Elevator 2

@@ -67,8 +67,8 @@ def door_label(name):
 # point doesn't say which wall the door is in: the restroom doors face each other across
 # the indent between them, with the drinking fountains on its back wall (photo
 # restroom_facing-restroom_men_and_restroom_women).
-RENDER_DOOR_POSES = {'restroom_men': (25.6, 14.3, np.pi), 'restroom_women': (27.6, 14.3, 0.0)}
-FLATTEN_HALF_WIDTH = {'door': 0.6, 'elevator': 0.95, 'fountain': 0.7}
+RENDER_DOOR_POSES = {'restroom_men': (25.6, 14.1, np.pi), 'restroom_women': (27.6, 14.1, 0.0)}
+FLATTEN_HALF_WIDTH = {'door': 0.65, 'elevator': 0.95, 'fountain': 0.7}
 FLATTEN_DEPTH = 0.45  # only straighten jogs shallower than this (not real openings)
 
 
