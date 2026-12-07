@@ -59,6 +59,12 @@ Evening, after Ashlyn approved v3 (mosaic wall confirmed):
   Restroom doors face each other across the indent between them, fountains on its back wall
   (`RENDER_DOOR_POSES`, photo restroom_facing-restroom_men_and_restroom_women).
   Tour re-rendered: `C:\Users\adavi\Videos\cash_tour_v2.mp4`.
+- From the v2 tour: bins against walls and clear of the tables (LZ2 east wall at the hall,
+  as in photo tegr203_facing-learningzone2_redzone; beside the new lobby booth; LZ4's west
+  wall, where the old one was inside the wall). The Stair 1 lobby booth is a 4.6 m
+  `bench_niche` in the notch on its east wall. Tables (with chairs) are left out wherever
+  they'd overlap another item (`rects_overlap`); LZ2 and LZ3 lost one each. Couch pulled
+  0.2 m out of the wall. Tour: `C:\Users\adavi\Videos\cash_tour_v3.mp4`.
 
 Open: photo names `tegr202b`/`tegr203a` (south wall, across from the restrooms) aren't in the
 layout; furniture positions need Ashlyn's check; LiDAR beams were recorded without furniture,

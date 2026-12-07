@@ -125,6 +125,18 @@ def distance_to_rect(points, corners):
     return np.hypot(du, dv)
 
 
+def rects_overlap(a, b):
+    """Whether two convex polygons (corner arrays) overlap (separating axis test)."""
+    for poly in (a, b):
+        edges = np.roll(poly, -1, axis=0) - poly
+        for e in edges:
+            axis = np.array([-e[1], e[0]])
+            pa, pb = a @ axis, b @ axis
+            if pa.max() <= pb.min() + 1e-9 or pb.max() <= pa.min() + 1e-9:
+                return False
+    return True
+
+
 def place_furniture(spec, layout, edges, run):
     """Resolve furniture.yaml into centers/facings, drop items in the recorded run's way."""
     items = []
@@ -170,6 +182,18 @@ def place_furniture(spec, layout, edges, run):
             for h in holes)
     items = [it for it in items if it['kind'] != 'table' or on_floor(
         footprint(it['center'], it['facing'], it['width'], it['depth']))]
+
+    # Tables (with their chairs) give way to every other item; other overlaps are reported.
+    fixed = [it for it in items if it['kind'] != 'table']
+    rects = [footprint(it['center'], it['facing'], it['width'], it['depth']) for it in fixed]
+    for i, it in enumerate(fixed):
+        for j in range(i):
+            if rects_overlap(rects[i], rects[j]):
+                print(f"warning: {it['kind']} ({it['note']}) overlaps {fixed[j]['kind']} "
+                      f"({fixed[j]['note']})", file=sys.stderr)
+    items = fixed + [it for it in items if it['kind'] == 'table' and not any(
+        rects_overlap(footprint(it['center'], it['facing'], it['width'], it['depth']), r)
+        for r in rects)]
 
     robot = np.array([f['robot'][:2] for f in run['frames']])
     peds = np.array([p for f in run['frames'] for p in f['pedestrians']]).reshape(-1, 2)
