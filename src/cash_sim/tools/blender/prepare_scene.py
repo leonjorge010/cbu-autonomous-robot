@@ -101,6 +101,11 @@ FURNITURE_SIZE = {
     'bin_blue': (0.45, 0.4), 'table': (2.0, 2.0)}
 ROBOT_RADIUS = 0.33        # half the footprint diagonal
 PEDESTRIAN_RADIUS = 0.25
+# The sim has no furniture, so pedestrians walk through it (along the walls, mostly).
+# Up to NUDGE_MAX m, the render eases them around it instead of dropping the item,
+# ramped in and out over NUDGE_RAMP steps so nobody jumps sideways.
+NUDGE_MAX = 0.6
+NUDGE_RAMP = 10
 
 
 def footprint(center, facing, width, depth):
@@ -135,6 +140,62 @@ def rects_overlap(a, b):
             if pa.max() <= pb.min() + 1e-9 or pb.max() <= pa.min() + 1e-9:
                 return False
     return True
+
+
+def push_out(points, corners, facing, clearance):
+    """Offsets moving each point to `clearance` from the rectangle (zero if already clear).
+
+    Away from the nearest point of the rectangle; from inside it, out its front.
+    """
+    c = corners.mean(axis=0)
+    u = corners[1] - corners[0]
+    v = corners[3] - corners[0]
+    hu, hv = np.linalg.norm(u) / 2, np.linalg.norm(v) / 2
+    u, v = u / hu / 2, v / hv / 2
+    d = points - c
+    a, b = d @ u, d @ v
+    nearest = c + np.clip(a, -hu, hu)[:, None] * u + np.clip(b, -hv, hv)[:, None] * v
+    away = points - nearest
+    dist = np.hypot(*away.T)
+    front = np.array([np.cos(facing), np.sin(facing)])
+    inside = dist < 1e-9
+    # From inside: out the front, past the front face.
+    depth_in = hv - b  # v points from the back (wall) to the front
+    out = np.zeros_like(points)
+    out[inside] = (depth_in[inside] + clearance)[:, None] * front
+    short = ~inside & (dist < clearance)
+    out[short] = away[short] / dist[short, None] * (clearance - dist[short])[:, None]
+    return out
+
+
+def nudge_pedestrians(run, items):
+    """Render-only: move recorded pedestrians out of furniture, eased in time (in place)."""
+    peds = np.array([f['pedestrians'] for f in run['frames']], dtype=float)  # (T, n, 2)
+    if peds.size == 0:
+        return
+    T, n, _ = peds.shape
+    need = np.zeros_like(peds)
+    for it in items:
+        corners = footprint(it['center'], it['facing'], it['width'], it['depth'])
+        off = push_out(peds.reshape(-1, 2), corners, it['facing'],
+                       PEDESTRIAN_RADIUS + 0.03).reshape(T, n, 2)
+        bigger = np.hypot(*off.transpose(2, 0, 1)) > np.hypot(*need.transpose(2, 0, 1))
+        need[bigger] = off[bigger]
+    size = np.hypot(*need.transpose(2, 0, 1))
+    need[size > NUDGE_MAX] = 0.0  # too deep to fake: leave it to the drop check
+    eased = need.copy()
+    for k in range(1, NUDGE_RAMP + 1):
+        w = 1.0 - k / (NUDGE_RAMP + 1)
+        for shifted in (np.roll(need, k, axis=0), np.roll(need, -k, axis=0)):
+            cand = shifted * w
+            bigger = np.hypot(*cand.transpose(2, 0, 1)) > np.hypot(*eased.transpose(2, 0, 1))
+            eased[bigger] = cand[bigger]
+    moved = np.hypot(*eased.transpose(2, 0, 1)).max(axis=0)
+    for i in np.flatnonzero(moved > 0):
+        print(f'note: pedestrian {i} eased up to {moved[i]:.2f} m around furniture '
+              f'(render only)', file=sys.stderr)
+    for k, f in enumerate(run['frames']):
+        f['pedestrians'] = np.round(peds[k] + eased[k], 4).tolist()
 
 
 def place_furniture(spec, layout, edges, run):
@@ -196,6 +257,7 @@ def place_furniture(spec, layout, edges, run):
         for r in rects)]
 
     robot = np.array([f['robot'][:2] for f in run['frames']])
+    nudge_pedestrians(run, [it for it in items if it['kind'] != 'table'])
     peds = np.array([p for f in run['frames'] for p in f['pedestrians']]).reshape(-1, 2)
     kept = []
     for it in items:

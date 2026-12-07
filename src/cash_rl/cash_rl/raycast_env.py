@@ -660,7 +660,13 @@ class HallwayRaycastEnv(gym.Env):
         ahead = self.pedestrians + self._pedestrian_velocities * speed_factor[:, None] * dt
         blocked = self._clearance_at(ahead[:, 0], ahead[:, 1]) < PEDESTRIAN_WALL_CLEARANCE
         if np.any(blocked & self._pedestrian_crossing):
+            turning = blocked & self._pedestrian_crossing
             blocked = self._turn_crossers(blocked, dt)
+            # Step the ones that turned along their new heading: `ahead` still points
+            # into the wall, and stepping there froze them for good (2026-12-07).
+            turned = turning & ~blocked
+            ahead[turned] = (self.pedestrians[turned] + self._pedestrian_velocities[turned]
+                             * speed_factor[turned, None] * dt)
         self._pedestrian_velocities[blocked] *= -1.0
         self.pedestrians[~blocked] = ahead[~blocked]
 

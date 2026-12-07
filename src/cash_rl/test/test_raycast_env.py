@@ -613,10 +613,14 @@ def test_a_crosser_turns_down_the_corridor_at_the_far_wall():
     env.pedestrians = np.array([[22.0, 0.0]])
     env._pedestrian_velocities = np.array([[0.0, 1.2]])
     env._pedestrian_crossing = np.array([True])
-    ys = []
+    ys, xs = [], []
     for _ in range(60):
         env._move_pedestrians(0.1)
         ys.append(env.pedestrians[0, 1])
+        xs.append(env.pedestrians[0, 0])
+    # Regression: the turning step went into the wall, which then blocked every
+    # direction and froze the pedestrian there for the rest of the episode.
+    assert abs(xs[-1] - 22.0) > 2.0
     velocity = env._pedestrian_velocities[0]
     assert abs(velocity[1]) < 1e-9 and abs(abs(velocity[0]) - 1.2) < 1e-9
     assert not env._pedestrian_crossing[0]

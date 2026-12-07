@@ -60,6 +60,7 @@ def run(env, layer, policy, spawn, goal, seed):
             'subgoal': np.round(env.subgoal, 4).tolist(),
             'ranges': np.round(env._ranges, 3).tolist(),
             'wait': bool(getattr(layer, '_waiting', False)),
+            'lane': round(float(env.lane_offset), 3),
         })
 
     snapshot()
@@ -74,6 +75,26 @@ def run(env, layer, policy, spawn, goal, seed):
                        else 'pedestrian_collision' if info.get('hit_pedestrian')
                        else 'collision' if info['collided'] else 'timeout')
             return frames, outcome, closest
+
+
+def write_run(path, args, seed, outcome, frames):
+    """Write one recorded episode as the JSON prepare_scene.py reads."""
+    doors = door_points(LAYOUT)
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({
+        'policy': args.policy, 'map': 'cbu_floor2', 'layout': str(LAYOUT),
+        'start': args.start, 'goal_name': args.goal, 'goal': list(doors[args.goal]),
+        'seed': seed, 'outcome': outcome, 'dt': spec.CONTROL_PERIOD,
+        'settings': {k: getattr(args, k) for k in (
+            'pedestrians', 'yield_prob', 'cross_prob', 'encounter_prob')},
+        'decision_layer': 'rule + wait + body check',
+        'robot': {'length': 0.50, 'width': 0.40, 'base_height': 0.15, 'wheel_radius': 0.08,
+                  'lidar_x': spec.LIDAR_X},
+        'pedestrian_radius': 0.25,
+        'beam_angles': np.round(spec.OBS_BEAM_ANGLES, 5).tolist(),
+        'frames': frames,
+    }))
 
 
 def main():
@@ -114,22 +135,8 @@ def main():
     else:
         print('no seed met the criteria; writing the last one')
 
-    out = Path(args.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps({
-        'policy': args.policy, 'map': 'cbu_floor2', 'layout': str(LAYOUT),
-        'start': args.start, 'goal_name': args.goal, 'goal': list(doors[args.goal]),
-        'seed': seed, 'outcome': outcome, 'dt': spec.CONTROL_PERIOD,
-        'settings': {k: getattr(args, k) for k in (
-            'pedestrians', 'yield_prob', 'cross_prob', 'encounter_prob')},
-        'decision_layer': 'rule + wait + body check',
-        'robot': {'length': 0.50, 'width': 0.40, 'base_height': 0.15, 'wheel_radius': 0.08,
-                  'lidar_x': spec.LIDAR_X},
-        'pedestrian_radius': 0.25,
-        'beam_angles': np.round(spec.OBS_BEAM_ANGLES, 5).tolist(),
-        'frames': frames,
-    }))
-    print(f'wrote {out} ({len(frames)} frames, {len(frames) * spec.CONTROL_PERIOD:.0f} s)')
+    write_run(args.out, args, seed, outcome, frames)
+    print(f'wrote {args.out} ({len(frames)} frames, {len(frames) * spec.CONTROL_PERIOD:.0f} s)')
 
 
 if __name__ == '__main__':

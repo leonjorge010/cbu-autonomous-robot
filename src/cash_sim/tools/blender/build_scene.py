@@ -42,9 +42,17 @@ FPS = 24
 # their color and shading (tested 500, 220, 130 on the tour and chase frames).
 LIGHT_ENERGY = 130        # under the open black hall ceiling
 LIGHT_ENERGY_WHITE = 40   # under white ceilings (lobby, learning zones), which bounce more
+CAMERA_FILL_ENERGY = 30   # W, see add_camera_fill
 PLAYBACK_SPEED = 2.0      # video seconds = sim seconds / PLAYBACK_SPEED
 HOLD_SECONDS = 2.0        # freeze on the last frame
 BEAM_MAX = 10.0           # the policy sees ranges clipped to 10 m
+PANTS_COLORS = [(0.10, 0.14, 0.26), (0.08, 0.08, 0.09), (0.45, 0.40, 0.30),
+                (0.25, 0.26, 0.28), (0.14, 0.20, 0.33)]
+HAIR_COLORS = [(0.06, 0.04, 0.03), (0.25, 0.15, 0.08), (0.45, 0.32, 0.18),
+               (0.03, 0.03, 0.03), (0.55, 0.45, 0.30)]
+SKIN_COLORS = [(0.87, 0.68, 0.55), (0.62, 0.43, 0.30), (0.40, 0.26, 0.18),
+               (0.80, 0.60, 0.45), (0.95, 0.78, 0.65)]
+PERSON_HEIGHTS = [1.0, 0.95, 1.04, 0.97, 1.02, 0.93, 1.06, 0.99]
 PERSON_COLORS = [(0.80, 0.25, 0.20), (0.20, 0.45, 0.75), (0.30, 0.60, 0.35),
                  (0.85, 0.60, 0.20), (0.55, 0.35, 0.65), (0.25, 0.65, 0.65),
                  (0.75, 0.40, 0.55), (0.45, 0.45, 0.45)]
@@ -156,6 +164,21 @@ def sphere(name, radius, location, col, mat):
     obj.name = name
     bpy.ops.object.shade_smooth()
     return link(obj, col, mat)
+
+
+def ellipsoid(name, radii, location, col, mat, parent=None):
+    """Smooth ellipsoid with semi-axes radii (x, y, z), scale applied."""
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=1.0, location=(0, 0, 0), segments=24,
+                                         ring_count=14)
+    obj = bpy.context.object
+    obj.name = name
+    obj.scale = radii
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    bpy.ops.object.shade_smooth()
+    obj.location = location
+    link(obj, col, mat)
+    obj.parent = parent
+    return obj
 
 
 def empty(name, col, parent=None, location=(0, 0, 0)):
@@ -671,29 +694,50 @@ def build_robot(run, col, frames):
     return root
 
 
+def build_person(i, col):
+    """One walking person facing +x: (root, hips, shoulders) for build_people to animate.
+
+    Ellipsoid limbs, rounded torso, neck, hair, hands and shoes; colors and height
+    vary per person. The old cylinder-and-ball figure read poorly on camera.
+    """
+    shirt = material(f'Shirt{i}', PERSON_COLORS[i % len(PERSON_COLORS)], roughness=0.75)
+    pants = material(f'Pants{i}', PANTS_COLORS[i % len(PANTS_COLORS)], roughness=0.85)
+    skin = material(f'Skin{i}', SKIN_COLORS[(i * 3) % len(SKIN_COLORS)], roughness=0.55)
+    hair = material(f'Hair{i}', HAIR_COLORS[(i * 2) % len(HAIR_COLORS)], roughness=0.7)
+    shoe = material('Shoe', (0.05, 0.05, 0.06), roughness=0.5)
+    root = empty(f'Person{i}', col)
+    body = empty(f'Body{i}', col, root)
+    body.scale = (PERSON_HEIGHTS[i % len(PERSON_HEIGHTS)],) * 3
+    ellipsoid(f'Pelvis{i}', (0.11, 0.17, 0.10), (0, 0, 0.92), col, pants, body)
+    ellipsoid(f'Torso{i}', (0.12, 0.19, 0.30), (0, 0, 1.22), col, shirt, body)
+    ellipsoid(f'Shoulders{i}', (0.11, 0.22, 0.08), (0, 0, 1.43), col, shirt, body)
+    neck = cylinder(f'Neck{i}', 0.045, 0.12, (0, 0, 1.52), col, skin, vertices=12)
+    neck.parent = body
+    ellipsoid(f'Head{i}', (0.095, 0.085, 0.115), (0.005, 0, 1.66), col, skin, body)
+    ellipsoid(f'Hair{i}', (0.10, 0.092, 0.085), (-0.012, 0, 1.70), col, hair, body)
+    hips, shoulders = [], []
+    for side in (-1, 1):
+        hip = empty(f'Hip{i}{side}', col, body, (0, side * 0.085, 0.9))
+        ellipsoid(f'Thigh{i}{side}', (0.075, 0.075, 0.25), (0, 0, -0.22), col, pants, hip)
+        ellipsoid(f'Shin{i}{side}', (0.058, 0.058, 0.24), (0, 0, -0.62), col, pants, hip)
+        ellipsoid(f'Shoe{i}{side}', (0.13, 0.055, 0.045), (0.045, 0, -0.86), col, shoe, hip)
+        hips.append(hip)
+        shoulder = empty(f'Shoulder{i}{side}', col, body, (0, side * 0.215, 1.42))
+        ellipsoid(f'UpperArm{i}{side}', (0.05, 0.05, 0.17), (0, side * 0.015, -0.15), col,
+                  shirt, shoulder)
+        ellipsoid(f'Forearm{i}{side}', (0.04, 0.04, 0.16), (0.02, side * 0.02, -0.44), col,
+                  skin, shoulder)
+        ellipsoid(f'Hand{i}{side}', (0.045, 0.035, 0.055), (0.025, side * 0.02, -0.62), col,
+                  skin, shoulder)
+        shoulders.append(shoulder)
+    return root, hips, shoulders
+
+
 def build_people(run, col, frames):
-    skin = material('Skin', (0.85, 0.65, 0.50), roughness=0.6)
-    pants = material('Pants', (0.12, 0.13, 0.18), roughness=0.8)
     peds = [f['pedestrians'] for f in run['frames']]
     n = len(peds[0])
     for i in range(n):
-        shirt = material(f'Shirt{i}', PERSON_COLORS[i % len(PERSON_COLORS)], roughness=0.7)
-        root = empty(f'Person{i}', col)
-        torso = cylinder(f'Torso{i}', 0.17, 0.6, (0, 0, 1.18), col, shirt, vertices=20)
-        torso.scale = (0.75, 1.0, 1.0)  # shoulders across y (person faces +x)
-        torso.parent = root
-        head = sphere(f'Head{i}', 0.11, (0, 0, 1.62), col, skin)
-        head.parent = root
-        legs = []
-        for side in (-1, 1):
-            hip = empty(f'Hip{i}{side}', col, root, (0, side * 0.08, 0.88))
-            leg = cylinder(f'Leg{i}{side}', 0.065, 0.86, (0, 0, -0.43), col, pants, vertices=12)
-            leg.parent = hip
-            legs.append(hip)
-        for side in (-1, 1):
-            arm = cylinder(f'Arm{i}{side}', 0.045, 0.6, (0, side * 0.2, 1.15), col, shirt,
-                           vertices=10)
-            arm.parent = root
+        root, legs, arms = build_person(i, col)
 
         xy = [p[i] for p in peds]
         # Heading from motion, held while standing still; smoothed so turns aren't instant.
@@ -717,6 +761,9 @@ def build_people(run, col, frames):
         keyframes(root, 'rotation_euler', 2, frames, unwrap(heading))
         keyframes(legs[0], 'rotation_euler', 1, frames, swing)
         keyframes(legs[1], 'rotation_euler', 1, frames, [-s for s in swing])
+        # Arms swing opposite their side's leg, a bit less.
+        keyframes(arms[0], 'rotation_euler', 1, frames, [-0.6 * s for s in swing])
+        keyframes(arms[1], 'rotation_euler', 1, frames, [0.6 * s for s in swing])
 
 
 def build_overlay(run, col, frames):
@@ -849,9 +896,27 @@ def build_cameras(scene_data, col, frames, bounds):
     return cam, top
 
 
+def add_camera_fill(camera):
+    """Soft shadowless light riding with the camera.
+
+    Ceiling lights are meters apart, so people walking right by the camera stood
+    between them and EEVEE (no bounce light) drew them flat and washed out.
+    """
+    data = bpy.data.lights.new('CameraFill', 'AREA')
+    data.shape, data.size = 'DISK', 1.5
+    data.energy = CAMERA_FILL_ENERGY
+    data.use_shadow = False
+    fill = bpy.data.objects.new('CameraFill', data)
+    camera.users_collection[0].objects.link(fill)
+    fill.parent = camera
+
+
 def setup_render(scene, n_frames):
     scene.render.engine = 'BLENDER_EEVEE'
     scene.eevee.taa_render_samples = 16
+    # The default 512 MB pool overflowed ('Shadow buffer full') on most frames,
+    # which washed out people near the camera.
+    scene.eevee.shadow_pool_size = '1024'
     scene.render.fps = FPS
     scene.frame_start = 1
     scene.frame_end = int(math.ceil(n_frames + HOLD_SECONDS * FPS))
@@ -917,6 +982,7 @@ def main():
         for name in ('Trail', 'Subgoal'):
             bpy.data.objects[name].hide_render = True
     ceiling.hide_render = args.camera == 'top'  # look down into the floor from above
+    add_camera_fill(scene.camera)
     scene.render.resolution_percentage = args.percent
     bpy.ops.wm.save_as_mainfile(filepath=str(Path(args.blend).resolve()))
     print(f'saved {args.blend}: frames 1-{scene.frame_end}')

@@ -18,6 +18,62 @@ Doors 3'6" × 8' = 1.067 × 2.438 m.
 - Tour: LZ3 stop now looks into LZ3 from its south opening instead of at the partition
   (v3 showed 3 s of maple wall).
 
+Overnight (Ashlyn asleep), `runs/video/overnight_a.sh`, logs in `runs/video/overnight/`:
+video setup (tegr_ppo_la15_s0 + rule decision layer, wait, body check; yield 0.5, cross
+0.34), 200 held-out trips, one seed each:
+
+| pedestrians | success | collision | timeout | time_s |
+|---|---|---|---|---|
+| 6 | 93.5% | 4.0% | 2.5% | 18.5 |
+| 10 | 89.0% | 7.5% | 3.5% | 19.5 |
+| 14 | 87.0% | 8.0% | 5.0% | 20.0 |
+
+Rule (largest count within 3 points of 6 on success and collisions) kept 6: 10 missed by
+0.5 point on collisions, inside the ±3% single-run noise. Final 1080p render of the 6-person
+run → `C:\Users\adavi\Videos\cash_final_p6.mp4`. Also recorded for Ashlyn to choose:
+`elevator1_to_226_p10.json` (seed 0, success, 114 s, 6 passes within 1.5 m, closest 0.68 m);
+its scene `v2/scene_p10.json` drops the lobby couch and armchair (the run drives through
+their spots), not rendered.
+
+Later (Ashlyn: the video never shows the robot going around a walking person; one person
+"looked like it had two heads"):
+- **Bug, `raycast_env.py`:** a crosser that turned at the far wall still took that step
+  along its old heading, into the wall, where every direction then read as blocked: it froze
+  there for the rest of the episode. Two frozen in the same spot rendered as one body with
+  two heads, and the 6-person video's people mostly stood at walls. Fixed (step the turned
+  ones along their new heading); `test_a_crosser_turns_down_the_corridor_at_the_far_wall`
+  now checks they walk on (fails without the fix). Affects every eval with `--cross-prob`.
+- Re-evaluated the video setup with the fix (`runs/video/eval_fixed/`, 200 trips, one seed):
+
+  | pedestrians | success | collision | timeout | time_s |
+  |---|---|---|---|---|
+  | 6 | 93.5% | 4.5% | 2.0% | 18.6 |
+  | 8 | 87.0% | 8.5% | 4.5% | 18.8 |
+  | 10 | 87.0% | 11.0% | 2.0% | 19.0 |
+  | 14 | 86.0% | 13.0% | 1.0% | 19.8 |
+
+  Collisions now climb with crowd size (frozen crossers had been out of everyone's way).
+- `tools/pick_runs.py`: records N seeds of the video setup, scores each success on
+  avoidances of *walking* people (decision layer moved the lane ≥ 0.4 m or waited; that
+  person walking ≥ 0.3 m/s around the closest approach, 0.4–1.6 m away; merged per person),
+  minus seconds of pedestrian overlap near the robot; writes a ranking and top-down preview
+  videos. `export_trajectory.py` now records the decision lane per frame (`lane`) and has
+  `write_run()`. 80 seeds at 6 (74 succeeded) and 60 at 8 (52) in `runs/video/candidates/`;
+  six previews (`Videos\robot_run_options\option_A..F.mp4`). **Ashlyn picked D**: 8 people,
+  seed 24, 104 s, steps aside for 5 walking people, no overlaps
+  (`runs/video/elevator1_to_226_optD.json`).
+- `build_scene.py`: new person model (ellipsoid limbs, rounded torso, neck, hair, hands,
+  shoes, arm swing; per-person height/skin/hair/pants); EEVEE `shadow_pool_size` 1024
+  (the 512 MB default overflowed on most frames); `add_camera_fill`, a 30 W shadowless disk
+  light riding with the camera: people walking right past it stood between ceiling lights
+  and EEVEE (no bounce light) drew them flat, as if see-through. Cycles showed them fine but
+  takes ~4 min/frame on this CPU (no NVIDIA device visible to Windows Blender here).
+- `prepare_scene.py`: `nudge_pedestrians`, render-only: the sim has no furniture, so walkers
+  along the walls went through the display cases and mosaic counter, which used to be
+  dropped. Now eased around them (≤ 0.6 m, ramped over 1 s; option D needs ≤ 0.23 m). The
+  lobby armchair is still dropped for option D (a person walks the whole wall it stands on).
+- Final 1080p render of option D → `C:\Users\adavi\Videos\cash_final_optD.mp4`.
+
 ## 2026-12-06
 
 Blender scene made to look like the real floor, from Ashlyn's 56 photos
