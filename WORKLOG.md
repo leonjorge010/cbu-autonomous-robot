@@ -27,7 +27,7 @@ baseline, results, failures, demo, lessons) and including Jorge's work (floor pl
 safety layer, DAgger head-to-head, scan-only student, crash sort).
 - Demo 3, `C:\Users\adavi\Videos\cash_compare_2d.mp4` (25 s): `tools/compare_runs.py` records
   the same trip with la15 alone and with rule + wait + body check (1 non-yielding pedestrian,
-  tegr_202 → tegr_203b, seeds 0-29: PPO alone 23/30, full 29/30); `tools/compare_clip.py`
+  tegr_202 → tegr_203b, seeds 0-29: PPO alone 24/30, full 29/30); `tools/compare_clip.py`
   draws them stacked, top-down. Trips 2 and 28: PPO alone is hit, the full system reaches the
   door. Trip 3: the full system clips a wall corner at the start (kept as the failure).
 - Chart slide (same la15 s0, 1 head-on, 200 goals): alone 42.0% (11-12), + rule 72.5% (11-02),
