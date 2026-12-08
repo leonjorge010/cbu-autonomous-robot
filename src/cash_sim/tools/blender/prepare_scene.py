@@ -749,6 +749,9 @@ def dodge_people(cam, xy, edges, peds):
             if ok:
                 best = min(ok)
                 break
+        here = ped_clearance(cam[ks], peds[ks]).min()
+        if best is None and spots and max(sp[3] for sp in spots) > here + 0.1:
+            best = max(spots, key=lambda sp: (sp[3], -sp[0]))  # narrow hall: most room
         if best is None:
             print(f'warning: chase camera: no clear spot around steps {a}-{b}', file=sys.stderr)
             continue
