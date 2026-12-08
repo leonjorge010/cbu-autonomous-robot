@@ -3,6 +3,24 @@
 What was done on each work day, newest first. Add a new `## YYYY-MM-DD` section at the top
 for each session: what changed, results with numbers, and what's still open.
 
+## 2026-12-08
+
+Overnight video fixes (Ashlyn's notes on the seed 107 video) and a south hall video.
+
+- Playback 2x -> 1.5x (`build_scene.PLAYBACK_SPEED`; it felt fast). Seed 107 is now 74 s.
+- Overtakes: `prepare_scene.overtakes()` finds a pedestrian passing the robot from behind
+  (from 5 m behind, within 1.8 m of its line, until 3.5 m ahead or off its line, + 1 s);
+  the chase camera climbs to 2.7 m and looks down nearer the robot for that stretch, then
+  eases back. Seed 107 has one (person 1, west hall, steps 269-376); person 3 near the end
+  is oncoming. Pick_runs' "overtaken" kind only means same direction (either one passing).
+- Dodging camera in a narrow hall with no 1 m spot takes the roomiest one.
+- Seed 107 → `C:\Users\adavi\Videos\cash_final_s107_v3.mp4` (scene `v2/scene_s107d.json`).
+- Elevator 1 → 205: 80 seeds (100-179) at separation 1.6, 8 people, `runs/video/r205/s1.6`:
+  64/80 success (10 person collisions, 5 wall, 1 timeout). Picked seed 134 (90 s, 4 sidesteps,
+  0.4 s overlap, 3 real overtakes from behind; seeds 102/117 also have 3 but 29 s/3 s of
+  overlapping people). Scene `v2/scene_205_s134.json` → `C:\Users\adavi\Videos\cash_205_s134.mp4`.
+  The south hall reads much brighter than the others: cream drywall both sides, no grille.
+
 ## 2026-12-07
 
 Tape measurements (Ashlyn, at the hall entrances, not counting indents/doorways): south hall
