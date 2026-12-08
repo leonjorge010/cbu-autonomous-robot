@@ -122,6 +122,13 @@ away when they are very close):
   `--drop-pedestrians 6`: person 6 crossed to the west wall at y 24.5 and paced there for
   the whole run (person 1 passes the robot there anyway). Scene `v2/scene_s107b.json` →
   `C:\Users\adavi\Videos\cash_final_s107_onecam.mp4`.
+- Closing in on the robot in the Stair 1 lobby hid the crowd it was weaving through.
+  Now the chase camera dodges instead (`dodge_people`): where someone would come within
+  1 m of it, it holds one offset in the robot's frame for that stretch (sideways up to
+  2.5 m and/or back up to 4.4 m, aiming for 1.5 m from everyone, relaxing to 1.25/1.0),
+  eased in/out over 1.5 s, rising to 2.6 m so people pass below the view; pulling in is the
+  last resort. Lobby: 0.5 m right, 3.2 m back. Scene `v2/scene_s107c.json` →
+  `C:\Users\adavi\Videos\cash_final_s107_onecam2.mp4`.
 
 ## 2026-12-06
 

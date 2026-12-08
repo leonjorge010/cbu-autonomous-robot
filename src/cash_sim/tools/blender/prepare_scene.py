@@ -26,9 +26,14 @@ CAMERA_HEIGHT = 2.1    # m
 CAMERA_MAX_HEIGHT = 2.7  # below the LED strips (2.95 m) and ducts
 TARGET_AHEAD = 1.8     # m ahead of the robot the camera looks at
 TARGET_HEIGHT = 0.6    # m; low enough to keep the robot in frame, high enough to see the ceiling
-CAMERA_BACK_MIN = 1.3   # m: closest the chase camera comes in to keep people out of the lens
-CAMERA_PED_CLEARANCE = 1.0  # m between the chase camera and anyone
-CAMERA_EASE_STEPS = 12
+CAMERA_PED_CLEARANCE = 1.5  # m between the chase camera and anyone (1.0: they filled the frame)
+CAMERA_DODGE_TRIGGER = 1.0  # m: dodge only for someone this close (standing by at 1.3 is fine)
+CAMERA_DODGE_HEIGHT = 2.6  # m: rises while dodging so people pass below the view
+CAMERA_WALL_CLEARANCE = 0.35
+CAMERA_HOLD_STEPS = 8    # dodge this long before and after someone is close
+CAMERA_EASE_STEPS = 15   # and ease in and out over this long
+CAMERA_DODGE_BACKS = (2.6, 3.2, 3.8, 4.4, 2.0, 1.6, 1.3)  # m behind the robot
+CAMERA_DODGE_SIDES = tuple(np.arange(-2.5, 2.51, 0.25).round(2))  # m, + = left
 SMOOTH_STEPS = 15      # moving-average window for camera and target (1.5 s)
 NO_DOOR = ('learning_zone', 'stair')  # open areas, not doors
 
@@ -687,10 +692,79 @@ def ceiling_lights(free_space, edges, spacing=3.0, clearance=0.7):
     return np.round(keep, 3).tolist()
 
 
+def ped_clearance(cam, peds):
+    return np.hypot(*(peds - cam[:, None]).transpose(2, 0, 1)).min(axis=1)
+
+
+def runs_of(mask, merge):
+    """[(a, b)] inclusive index runs where mask is set, merging gaps shorter than merge."""
+    idx = np.flatnonzero(mask)
+    out = []
+    for k in idx:
+        if out and k - out[-1][1] <= merge:
+            out[-1][1] = k
+        else:
+            out.append([k, k])
+    return [tuple(r) for r in out]
+
+
+def dodge_people(cam, xy, edges, peds):
+    """Where someone would walk through the trailing camera, move it aside for that
+    stretch: out to one side and/or further back (one fixed offset in the robot's
+    frame, eased in and out over CAMERA_EASE_STEPS), so the person passes beside the
+    camera and stays in frame with the robot. Pulling in toward the robot is the last
+    resort (narrow halls), because it hides the crowd the robot is weaving through."""
+    T = len(xy)
+    u = xy - cam
+    u /= np.maximum(np.hypot(*u.T), 1e-6)[:, None]
+    n = np.column_stack([-u[:, 1], u[:, 0]])
+    out = cam.copy()
+    lift = np.zeros(T)
+    hold, ease_n = CAMERA_HOLD_STEPS, CAMERA_EASE_STEPS
+    for a, b in runs_of(ped_clearance(cam, peds) < CAMERA_DODGE_TRIGGER, 2 * hold + ease_n):
+        lo, hi = max(a - hold, 0), min(b + hold, T - 1)
+        ks = np.arange(lo, hi + 1)
+        best = None
+        spots = []
+        for back in CAMERA_DODGE_BACKS:
+            for side in CAMERA_DODGE_SIDES:
+                c = xy[ks] - back * u[ks] + side * n[ks]
+                if (min(wall_distance(edges, q) for q in c) < CAMERA_WALL_CLEARANCE
+                        or any(blocked(edges, q, r) for q, r in zip(c, xy[ks]))):
+                    continue
+                cost = abs(side) + 0.8 * max(back - CAMERA_BACK, 0) \
+                    + 4.0 * max(CAMERA_BACK - back, 0)
+                spots.append((cost, back, side, ped_clearance(c, peds[ks]).min()))
+        for need in (CAMERA_PED_CLEARANCE, 1.25, 1.0):  # as much room as there is
+            ok = [sp for sp in spots if sp[3] >= need]
+            if ok:
+                best = min(ok)
+                break
+        if best is None:
+            print(f'warning: chase camera: no clear spot around steps {a}-{b}', file=sys.stderr)
+            continue
+        _, back, side, room = best
+        k0, k1 = max(lo - ease_n, 0), min(hi + ease_n, T - 1)
+        ks = np.arange(k0, k1 + 1)
+        w = np.clip(np.minimum(ks - (lo - ease_n), (hi + ease_n) - ks) / ease_n, 0, 1)
+        w = 0.5 - 0.5 * np.cos(np.pi * w)  # smooth start and stop
+        alt = xy[ks] - back * u[ks] + side * n[ks]
+        out[ks] = (1 - w)[:, None] * cam[ks] + w[:, None] * alt
+        lift[ks] = np.maximum(lift[ks], w)
+        print(f'chase camera steps {"left" if side > 0 else "right" if side < 0 else "back"} '
+              f'{abs(side):.1f} m, {back:.1f} m behind the robot, steps {lo}-{hi}, people >= '
+              f'{room:.2f} m away '
+              f'(someone would walk through it around {a}-{b})', file=sys.stderr)
+    gaps = ped_clearance(out, peds)
+    print(f'closest anyone comes to the chase camera: {gaps.min():.2f} m (step '
+          f'{gaps.argmin()})', file=sys.stderr)
+    return out, lift
+
+
 def chase_camera(poses, edges, peds=None):
     """Camera and look-at points per step, trailing along the driven path. With peds
-    ((T, n, 2)), the camera closes in on the robot (eased, down to CAMERA_BACK_MIN)
-    wherever someone would otherwise walk through it."""
+    ((T, n, 2)), the camera steps aside (dodge_people) wherever someone would
+    otherwise walk through it."""
     xy = poses[:, :2]
     start_cam = start_camera(edges, poses[0])
     seg = np.hypot(*np.diff(xy, axis=0).T)
@@ -708,23 +782,10 @@ def chase_camera(poses, edges, peds=None):
                 cam[i] = np.array([np.interp(back, s, xy[:, 0]),
                                    np.interp(back, s, xy[:, 1])])
         return cam
-    backs = np.full(len(xy), CAMERA_BACK)
+    cam = place(np.full(len(xy), CAMERA_BACK))
+    lift = np.zeros(len(xy))
     if peds is not None and np.size(peds):
-        tries = np.linspace(CAMERA_BACK, CAMERA_BACK_MIN, 8)
-        clear = np.array([np.hypot(*(peds - place(np.full(len(xy), b))[:, None])
-                                   .transpose(2, 0, 1)).min(axis=1) >= CAMERA_PED_CLEARANCE
-                          for b in tries])  # (tries, T)
-        want = np.where(clear.any(axis=0), tries[np.argmax(clear, axis=0)], CAMERA_BACK_MIN)
-        # Pull in ahead of time and let go late, then ease.
-        pad = CAMERA_EASE_STEPS
-        padded = np.pad(want, pad, mode='edge')
-        want = np.array([padded[k:k + 2 * pad + 1].min() for k in range(len(want))])
-        backs = np.convolve(np.pad(want, pad, mode='edge'),
-                            np.ones(2 * pad + 1) / (2 * pad + 1), mode='valid')
-        for a in np.flatnonzero(np.diff(np.r_[False, backs < CAMERA_BACK - 0.05]) > 0):
-            print(f'chase camera closes in to {backs[a:a + 4 * pad].min():.2f} m around step '
-                  f'{a + pad}: a person would walk through it', file=sys.stderr)
-    cam = place(backs)
+        cam, lift = dodge_people(cam, xy, edges, np.asarray(peds, dtype=float))
     heading = np.stack([np.cos(poses[:, 2]), np.sin(poses[:, 2])], axis=1)
     # While the camera is still close behind (the start), look nearer so the robot is in shot.
     near = np.clip(np.hypot(*(cam - xy).T) / CAMERA_BACK, 0.3, 1.0)
@@ -733,6 +794,8 @@ def chase_camera(poses, edges, peds=None):
     # Rise while the camera is still close to the robot at the start, so it looks down on it.
     gap = np.hypot(*(cam - xy).T)
     height = np.minimum(CAMERA_HEIGHT + np.clip(CAMERA_BACK - gap, 0, None) * 0.6, CAMERA_MAX_HEIGHT)
+    lift = smooth(lift[:, None], SMOOTH_STEPS)[:, 0]
+    height = np.maximum(height, CAMERA_HEIGHT + (CAMERA_DODGE_HEIGHT - CAMERA_HEIGHT) * lift)
     return (np.column_stack([cam, height]).round(4).tolist(),
             np.column_stack([target, np.full(len(target), TARGET_HEIGHT)]).round(4).tolist())
 
