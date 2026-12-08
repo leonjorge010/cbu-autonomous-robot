@@ -43,6 +43,7 @@ FPS = 24
 LIGHT_ENERGY = 130        # under the open black hall ceiling
 LIGHT_ENERGY_WHITE = 40   # under white ceilings (lobby, learning zones), which bounce more
 CAMERA_FILL_ENERGY = 30   # W, see add_camera_fill
+SHOT_LENS = 22            # mm, cut-away cameras (chase: 20)
 PLAYBACK_SPEED = 2.0      # video seconds = sim seconds / PLAYBACK_SPEED
 HOLD_SECONDS = 2.0        # freeze on the last frame
 BEAM_MAX = 10.0           # the policy sees ranges clipped to 10 m
@@ -896,6 +897,40 @@ def build_cameras(scene_data, col, frames, bounds):
     return cam, top
 
 
+def build_shot_cameras(scene, shots, col, frames, chase):
+    """Cut-away cameras (prepare_scene.plan_shots), switched in by timeline markers:
+    chase -> shot camera at a shot's first step -> chase after its last."""
+    out = []
+    for n, shot in enumerate(shots):
+        k0, k1 = shot['start'], shot['end']
+        target = empty(f'ShotTarget{n}', col)
+        cam = bpy.data.objects.new(f'ShotCam{n}', bpy.data.cameras.new(f'ShotCam{n}'))
+        cam.data.lens = SHOT_LENS
+        col.objects.link(cam)
+        cam.location = shot['camera']
+        track = cam.constraints.new('TRACK_TO')
+        track.target = target
+        track.track_axis, track.up_axis = 'TRACK_NEGATIVE_Z', 'UP_Y'
+        for k in range(3):
+            keyframes(target, 'location', k, frames[k0:k1 + 1], [p[k] for p in shot['target']])
+        first, last = round(frames[k0]), round(frames[k1])
+        scene.timeline_markers.new(f'shot{n}', frame=first).camera = cam
+        scene.timeline_markers.new(f'chase{n}', frame=last + 1).camera = chase
+        out.append((cam, first, last))
+    if out:
+        scene.timeline_markers.new('chase', frame=1).camera = chase
+    return out
+
+
+def switch_keys(idblock, data_path, keys):
+    """Constant (stepped) keys {frame: value} on a scalar property."""
+    frames = sorted(keys)
+    keyframes(idblock, data_path, 0, frames, [keys[f] for f in frames])
+    fc = fcurve(idblock, data_path, 0)
+    fc.keyframe_points.foreach_set('interpolation', [0] * len(frames))  # CONSTANT
+    fc.update()
+
+
 def add_camera_fill(camera):
     """Soft shadowless light riding with the camera.
 
@@ -909,6 +944,7 @@ def add_camera_fill(camera):
     fill = bpy.data.objects.new('CameraFill', data)
     camera.users_collection[0].objects.link(fill)
     fill.parent = camera
+    return data
 
 
 def setup_render(scene, n_frames):
@@ -982,7 +1018,16 @@ def main():
         for name in ('Trail', 'Subgoal'):
             bpy.data.objects[name].hide_render = True
     ceiling.hide_render = args.camera == 'top'  # look down into the floor from above
-    add_camera_fill(scene.camera)
+    chase_fill = add_camera_fill(scene.camera)
+    if args.camera == 'chase' and not args.tour and data.get('shots'):
+        chase_keys = {1: CAMERA_FILL_ENERGY}
+        shots = build_shot_cameras(scene, data['shots'], collection('Cameras'), frames, chase)
+        for cam, first, last in shots:
+            # One fill light on at a time: the inactive ones would light the hall.
+            switch_keys(add_camera_fill(cam), 'energy',
+                        {1: 0.0, first: CAMERA_FILL_ENERGY, last + 1: 0.0})
+            chase_keys.update({first: 0.0, last + 1: CAMERA_FILL_ENERGY})
+        switch_keys(chase_fill, 'energy', chase_keys)
     scene.render.resolution_percentage = args.percent
     bpy.ops.wm.save_as_mainfile(filepath=str(Path(args.blend).resolve()))
     print(f'saved {args.blend}: frames 1-{scene.frame_end}')

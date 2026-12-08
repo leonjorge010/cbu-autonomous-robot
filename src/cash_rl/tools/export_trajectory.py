@@ -89,6 +89,7 @@ def write_run(path, args, seed, outcome, frames):
         'settings': {k: getattr(args, k) for k in (
             'pedestrians', 'yield_prob', 'cross_prob', 'encounter_prob')},
         'decision_layer': 'rule + wait + body check',
+        'separation': getattr(args, 'separation', 0.8),
         'robot': {'length': 0.50, 'width': 0.40, 'base_height': 0.15, 'wheel_radius': 0.08,
                   'lidar_x': spec.LIDAR_X},
         'pedestrian_radius': 0.25,

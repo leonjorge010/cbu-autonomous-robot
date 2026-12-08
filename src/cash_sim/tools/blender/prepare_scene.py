@@ -26,6 +26,9 @@ CAMERA_HEIGHT = 2.1    # m
 CAMERA_MAX_HEIGHT = 2.7  # below the LED strips (2.95 m) and ducts
 TARGET_AHEAD = 1.8     # m ahead of the robot the camera looks at
 TARGET_HEIGHT = 0.6    # m; low enough to keep the robot in frame, high enough to see the ceiling
+CAMERA_BACK_MIN = 1.3   # m: closest the chase camera comes in to keep people out of the lens
+CAMERA_PED_CLEARANCE = 1.0  # m between the chase camera and anyone
+CAMERA_EASE_STEPS = 12
 SMOOTH_STEPS = 15      # moving-average window for camera and target (1.5 s)
 NO_DOOR = ('learning_zone', 'stair')  # open areas, not doors
 
@@ -105,6 +108,8 @@ PEDESTRIAN_RADIUS = 0.25
 # Up to NUDGE_MAX m, the render eases them around it instead of dropping the item,
 # ramped in and out over NUDGE_RAMP steps so nobody jumps sideways.
 NUDGE_MAX = 0.6
+BEAM_RANGE = 10.0          # build_scene's BEAM_MAX: the policy sees ranges clipped to 10 m
+PERSON_BEAM_RADIUS = 0.14  # the rendered legs at LiDAR height (~0.23 m), not the sim's 0.25 disc
 NUDGE_RAMP = 10
 
 
@@ -168,7 +173,21 @@ def push_out(points, corners, facing, clearance):
     return out
 
 
-def nudge_pedestrians(run, items):
+def ease(need, ramp=NUDGE_RAMP):
+    """(T, n, 2) offsets ramped in and out over ramp steps, never below what each step needs."""
+    eased = need.copy()
+    for k in range(1, ramp + 1):
+        w = 1.0 - k / (ramp + 1)
+        later = np.concatenate([np.repeat(need[:1], k, 0), need[:-k]])
+        earlier = np.concatenate([need[k:], np.repeat(need[-1:], k, 0)])
+        for shifted in (later, earlier):  # not np.roll: that wraps the end onto the start
+            cand = shifted * w
+            bigger = np.hypot(*cand.transpose(2, 0, 1)) > np.hypot(*eased.transpose(2, 0, 1))
+            eased[bigger] = cand[bigger]
+    return eased
+
+
+def nudge_pedestrians(run, items, quiet=False):
     """Render-only: move recorded pedestrians out of furniture, eased in time (in place)."""
     peds = np.array([f['pedestrians'] for f in run['frames']], dtype=float)  # (T, n, 2)
     if peds.size == 0:
@@ -183,19 +202,265 @@ def nudge_pedestrians(run, items):
         need[bigger] = off[bigger]
     size = np.hypot(*need.transpose(2, 0, 1))
     need[size > NUDGE_MAX] = 0.0  # too deep to fake: leave it to the drop check
-    eased = need.copy()
-    for k in range(1, NUDGE_RAMP + 1):
-        w = 1.0 - k / (NUDGE_RAMP + 1)
-        for shifted in (np.roll(need, k, axis=0), np.roll(need, -k, axis=0)):
-            cand = shifted * w
-            bigger = np.hypot(*cand.transpose(2, 0, 1)) > np.hypot(*eased.transpose(2, 0, 1))
-            eased[bigger] = cand[bigger]
+    eased = ease(need)
     moved = np.hypot(*eased.transpose(2, 0, 1)).max(axis=0)
-    for i in np.flatnonzero(moved > 0):
+    for i in np.flatnonzero(moved > 0) if not quiet else []:
         print(f'note: pedestrian {i} eased up to {moved[i]:.2f} m around furniture '
               f'(render only)', file=sys.stderr)
     for k, f in enumerate(run['frames']):
         f['pedestrians'] = np.round(peds[k] + eased[k], 4).tolist()
+
+
+# Render-only tidying of recorded pedestrians (tidy_pedestrians). In the sim they are
+# 0.25 m discs; the 3D people are wider at the arms and longer at the feet.
+WALL_CLEARANCE = 0.42  # m from a wall to a person's center
+PACE_NEAR = 7.0        # m: within this of the robot, keep the recorded walk exactly
+PACE_MATCH = 0.12      # m: a pacing cycle must come back this close to where it started
+PACE_SPAN = 6.0        # m: turning around sooner than this is pacing; longer is a walk
+PACE_SHORT = 2.5       # m: pacing shorter than this is held even near the robot ...
+PACE_NEAR_SHORT = 2.5  # m: ... unless it is this close (seed 107: 1.9 m in the lobby)
+TURN_LAG = 3           # steps after a turnaround to hold, so they stand facing away
+PERSON_GAP = 0.6       # m between two people's centers (sim discs ignore each other)
+OFFSET_RATE = 0.03     # m per step (0.1 s) a render-only offset may change
+
+
+def turnarounds(track):
+    """Steps where a pedestrian reverses (the walk 0.8 s before and after point apart)."""
+    out = []
+    for k in range(8, len(track) - 8):
+        u, w = track[k] - track[k - 8], track[k + 8] - track[k]
+        if np.hypot(*u) > 0.2 and np.hypot(*w) > 0.2 and u @ w < 0:
+            if out and k - out[-1] <= 8:
+                # Same turn: keep the step where they are slowest.
+                speed = lambda j: np.hypot(*(track[j + 1] - track[j - 1]))  # noqa: E731
+                if speed(k) < speed(out[-1]):
+                    out[-1] = k
+                continue
+            out.append(k)
+    return out
+
+
+def hold_pacing(peds, robot):
+    """Pedestrians bounce between keep-out edges in the sim and pace a few meters for
+    minutes. Far from the robot, replace each full back-and-forth shorter than PACE_SPAN
+    with standing still: a cycle starts and ends at the same turnaround, so nobody jumps.
+    People walking a whole hall and back keep walking. Returns (pedestrian, first, end)
+    step ranges to hold at the first step."""
+    T, n, _ = peds.shape
+    holds = []
+    for i in range(n):
+        gap = np.hypot(*(peds[:, i] - robot).T)
+        turns = [k + TURN_LAG for k in turnarounds(peds[:, i]) if k + TURN_LAG < T]
+        span = [np.hypot(*(peds[b, i] - peds[a, i])) for a, b in zip(turns, turns[1:])]
+        held = 0
+        j = 0
+        while j + 2 < len(turns):
+            a, b = turns[j], turns[j + 2]
+            longest = max(span[j], span[j + 1])
+            near = PACE_NEAR_SHORT if longest < PACE_SHORT else PACE_NEAR
+            if (np.hypot(*(peds[a, i] - peds[b, i])) < PACE_MATCH
+                    and longest < PACE_SPAN and gap[a:b + 1].min() > near):
+                holds.append((i, a, b))
+                held += b - a
+                j += 2
+            else:
+                j += 1
+        # After the last full cycle: stand for the rest of the run if the robot stays away.
+        if (len(turns) >= 2 and span[-1] < PACE_SPAN and gap[turns[-1]:].min()
+                > (PACE_NEAR_SHORT if span[-1] < PACE_SHORT else PACE_NEAR)):
+            holds.append((i, turns[-1], T))
+            held += T - turns[-1]
+        if held:
+            print(f'note: pedestrian {i} stands instead of pacing for {held * 0.1:.0f} s '
+                  f'(render only)', file=sys.stderr)
+    return holds
+
+
+def wall_offsets(points, edges, clearance):
+    """Per-point offset that moves it to at least clearance from every wall segment."""
+    out = np.zeros_like(points)
+    a, b = edges[:, 0], edges[:, 1]
+    ab = b - a
+    for _ in range(3):  # corners: a push off one wall can bring it near the other
+        p = points + out
+        t = np.clip(np.einsum('kij,ij->ki', p[:, None] - a[None], ab)
+                    / np.einsum('ij,ij->i', ab, ab), 0, 1)
+        near = a[None] + t[..., None] * ab[None]          # (P, E, 2)
+        diff = p[:, None] - near
+        dist = np.hypot(diff[..., 0], diff[..., 1])
+        k = np.argmin(dist, axis=1)
+        d = dist[np.arange(len(p)), k]
+        short = (d < clearance) & (d > 1e-6)
+        if not short.any():
+            break
+        away = diff[np.arange(len(p)), k] / np.maximum(d, 1e-6)[:, None]
+        out[short] += away[short] * (clearance - d[short])[:, None]
+    return out
+
+
+def separation_offsets(peds, gap):
+    """(T, n, 2) offsets moving every pair closer than gap apart sideways, half each.
+
+    Per stretch where they are too close, the push is across their walk (the sum of
+    their velocities, or the difference when they meet head-on) with one fixed side
+    for the whole stretch, eased in and out: two people side by side or passing each
+    other, never one body, and nobody flips sides mid-pass.
+    """
+    T, n, _ = peds.shape
+    out = np.zeros_like(peds)
+    vel = np.gradient(peds, axis=0)
+    for a in range(n):
+        for b in range(a + 1, n):
+            d = peds[:, a] - peds[:, b]
+            close = np.hypot(*d.T) < gap
+            k = 0
+            while k < T:
+                if not close[k]:
+                    k += 1
+                    continue
+                end = k
+                while end < T and close[end]:
+                    end += 1
+                va, vb = vel[k:end, a].mean(axis=0), vel[k:end, b].mean(axis=0)
+                walk = va + vb if np.hypot(*(va + vb)) >= np.hypot(*(va - vb)) else va - vb
+                if np.hypot(*walk) < 1e-6:
+                    walk = np.array([1.0, 0.0])
+                walk = walk / np.hypot(*walk)
+                side = np.array([-walk[1], walk[0]])
+                sign = 1.0 if (d[k:end] @ side).mean() >= 0 else -1.0
+                along = d[k:end] @ walk
+                across = (d[k:end] @ side) * sign
+                need = np.maximum(np.sqrt(np.maximum(gap ** 2 - along ** 2, 0)) - across, 0)
+                push = np.zeros((T, 1, 2))
+                push[k:end, 0] = (need / 2)[:, None] * side * sign
+                push = ease(push)[:, 0]
+                out[:, a] += push
+                out[:, b] -= push
+                k = end
+    return out
+
+
+def rate_limit(off, per_step):
+    """Limit how fast a (T, n, 2) offset changes: forward then backward, so no jumps."""
+    out = off.copy()
+    for order in (range(1, len(out)), range(len(out) - 2, -1, -1)):
+        for k in order:
+            prev = out[k - 1] if order.step == 1 else out[k + 1]
+            d = out[k] - prev
+            size = np.hypot(*d.T)
+            over = size > per_step
+            out[k, over] = prev[over] + d[over] * (per_step / size[over])[:, None]
+    return out
+
+
+def tidy_pedestrians(run, edges, recorded):
+    """Render-only: no pacing far from the robot, nobody inside a wall or another person,
+    and no jumps: every render-only offset from the recorded walk (recorded, (T, n, 2),
+    furniture nudges included) changes by at most OFFSET_RATE per step. In place."""
+    peds = np.array([f['pedestrians'] for f in run['frames']], dtype=float)
+    if peds.size == 0:
+        return
+    robot = np.array([f['robot'][:2] for f in run['frames']])
+    T, n, _ = peds.shape
+
+    def off_walls(p):
+        return p + ease(wall_offsets(p.reshape(-1, 2), edges,
+                                     WALL_CLEARANCE).reshape(T, n, 2))
+    holds = hold_pacing(np.array(recorded, dtype=float), robot)
+    for i, a, b in holds:
+        peds[a:b, i] = peds[a, i]
+    peds = off_walls(peds)
+    peds = peds + separation_offsets(peds, PERSON_GAP)
+    peds = off_walls(peds)  # side by side next to a wall: the wall wins
+    held_base = np.array(recorded, dtype=float)
+    for i, a, b in holds:  # pacing holds are meant to be big: not rate limited
+        held_base[a:b, i] = held_base[a, i]
+    peds = held_base + rate_limit(peds - held_base, OFFSET_RATE)
+    moved = np.hypot(*(peds - held_base).transpose(2, 0, 1)).max(axis=0)
+    for i in np.flatnonzero(moved > 0.01):
+        print(f'note: pedestrian {i} kept off walls, furniture and others, up to '
+              f'{moved[i]:.2f} m (render only)', file=sys.stderr)
+    gaps = np.hypot(*(peds - robot[:, None]).transpose(2, 0, 1))
+    print(f'closest pedestrian to the robot after tidying: {gaps.min():.2f} m', file=sys.stderr)
+    for k, f in enumerate(run['frames']):
+        f['pedestrians'] = np.round(peds[k], 4).tolist()
+
+
+def rect_edges(corners):
+    c = np.asarray(corners, dtype=float)
+    return np.stack([c, np.roll(c, -1, axis=0)], axis=1)
+
+
+def table_legs(item):
+    """(centers, radii) of what a table and its chairs put at LiDAR height: the stem and
+    four chair legs (build_scene.build_furniture's layout)."""
+    c, f = np.asarray(item['center'], dtype=float), item['facing']
+    u, v = np.array([np.cos(f), np.sin(f)]), np.array([-np.sin(f), np.cos(f)])
+    centers, radii = [c], [0.04]
+    for j in range(4):
+        a = j * np.pi / 2 + 0.3
+        centers.append(c + 0.8 * np.cos(a) * u + 0.8 * np.sin(a) * v)
+        radii.append(0.03)
+    return centers, radii
+
+
+def cast(origin, dirs, edges, discs, radii, max_range):
+    """Distance along each unit dir from origin to the first edge or disc, else max_range."""
+    best = np.full(len(dirs), max_range)
+    if len(edges):
+        a, e = edges[:, 0] - origin, edges[:, 1] - edges[:, 0]  # (E, 2)
+        dx, dy = dirs[:, :1], dirs[:, 1:]  # (B, 1)
+        denom = dx * e[:, 1] - dy * e[:, 0]  # (B, E)
+        with np.errstate(divide='ignore', invalid='ignore'):
+            t = (a[:, 0] * e[:, 1] - a[:, 1] * e[:, 0]) / denom
+            s = (a[:, 0] * dy - a[:, 1] * dx) / denom
+        t = np.where((np.abs(denom) > 1e-12) & (t > 0) & (s >= 0) & (s <= 1), t, np.inf)
+        best = np.minimum(best, t.min(axis=1))
+    if len(discs):
+        w = np.asarray(discs, dtype=float) - origin  # (D, 2)
+        proj = dirs @ w.T  # (B, D)
+        miss2 = (w ** 2).sum(axis=1) - proj ** 2
+        half = np.sqrt(np.maximum(np.asarray(radii) ** 2 - miss2, 0))
+        t = np.where((miss2 < np.asarray(radii) ** 2) & (proj - half > 0), proj - half, np.inf)
+        best = np.minimum(best, t.min(axis=1))
+    return best
+
+
+def recast_beams(run, walls, furniture):
+    """Render-only: recompute every frame's LiDAR ranges against what the video shows
+    (straightened walls, furniture, people where tidying put them), so no beam passes
+    through a bin or a person. The sim's ranges saw only the map and its own people. In place."""
+    edges, fixed, fixed_r = [walls], [], []
+    for it in furniture:
+        if it['kind'] == 'table':
+            c, r = table_legs(it)
+            fixed += c
+            fixed_r += r
+        else:
+            edges.append(rect_edges(it['corners']))
+    edges = np.concatenate(edges)
+    angles = np.asarray(run['beam_angles'], dtype=float)
+    lidar_x = run['robot']['lidar_x']
+    changed = []
+    for f in run['frames']:
+        x, y, yaw = f['robot']
+        origin = np.array([x + lidar_x * np.cos(yaw), y + lidar_x * np.sin(yaw)])
+        dirs = np.column_stack([np.cos(yaw + angles), np.sin(yaw + angles)])
+        discs = fixed + [tuple(p) for p in f['pedestrians']]
+        radii = fixed_r + [PERSON_BEAM_RADIUS] * len(f['pedestrians'])
+        new = cast(origin, dirs, edges, discs, radii, BEAM_RANGE)
+        old = np.minimum(np.asarray(f['ranges'], dtype=float), BEAM_RANGE)
+        changed.append(np.abs(new - old))
+        f['ranges'] = np.round(new, 4).tolist()
+    changed = np.array(changed)
+    print(f'LiDAR beams recast against the rendered scene: median change '
+          f'{np.median(changed):.3f} m, {np.mean(changed > 0.2) * 100:.1f}% of beams moved '
+          f'> 0.2 m', file=sys.stderr)
+
+
+def drop_pedestrians(run, drop):
+    for f in run['frames']:
+        f['pedestrians'] = [p for i, p in enumerate(f['pedestrians']) if i not in drop]
 
 
 def place_furniture(spec, layout, edges, run):
@@ -257,8 +522,11 @@ def place_furniture(spec, layout, edges, run):
         for r in rects)]
 
     robot = np.array([f['robot'][:2] for f in run['frames']])
-    nudge_pedestrians(run, [it for it in items if it['kind'] != 'table'])
-    peds = np.array([p for f in run['frames'] for p in f['pedestrians']]).reshape(-1, 2)
+    # Decide drops on a nudged copy, then nudge for real around only the items kept:
+    # nudging around an item that is dropped anyway made people jump (2026-12-07).
+    trial = {'frames': [{'pedestrians': f['pedestrians']} for f in run['frames']]}
+    nudge_pedestrians(trial, [it for it in items if it['kind'] != 'table'], quiet=True)
+    peds = np.array([p for f in trial['frames'] for p in f['pedestrians']]).reshape(-1, 2)
     kept = []
     for it in items:
         corners = footprint(it['center'], it['facing'], it['width'], it['depth'])
@@ -270,6 +538,7 @@ def place_furniture(spec, layout, edges, run):
             continue
         it['corners'] = corners.round(4).tolist()
         kept.append(it)
+    nudge_pedestrians(run, [it for it in kept if it['kind'] != 'table'])
     return kept
 
 
@@ -418,20 +687,44 @@ def ceiling_lights(free_space, edges, spacing=3.0, clearance=0.7):
     return np.round(keep, 3).tolist()
 
 
-def chase_camera(poses, edges):
-    """Camera and look-at points per step, trailing along the driven path."""
+def chase_camera(poses, edges, peds=None):
+    """Camera and look-at points per step, trailing along the driven path. With peds
+    ((T, n, 2)), the camera closes in on the robot (eased, down to CAMERA_BACK_MIN)
+    wherever someone would otherwise walk through it."""
     xy = poses[:, :2]
     start_cam = start_camera(edges, poses[0])
     seg = np.hypot(*np.diff(xy, axis=0).T)
     s = np.concatenate([[0.0], np.cumsum(seg)])  # driven distance at each step
-    cam = np.empty_like(xy)
-    for i in range(len(xy)):
-        back = s[i] - CAMERA_BACK
-        if back <= 0:
-            # Slide from the start spot onto the path as the robot pulls away (no jump).
-            cam[i] = start_cam + (xy[0] - start_cam) * (s[i] / CAMERA_BACK)
-        else:
-            cam[i] = np.array([np.interp(back, s, xy[:, 0]), np.interp(back, s, xy[:, 1])])
+
+    def place(backs):
+        cam = np.empty_like(xy)
+        for i in range(len(xy)):
+            back = s[i] - backs[i]
+            if s[i] <= CAMERA_BACK:
+                # Slide from the start spot onto the path as the robot pulls away (no jump).
+                cam[i] = start_cam + (xy[0] - start_cam) * (s[i] / CAMERA_BACK)
+            else:
+                back = max(back, 0.0)
+                cam[i] = np.array([np.interp(back, s, xy[:, 0]),
+                                   np.interp(back, s, xy[:, 1])])
+        return cam
+    backs = np.full(len(xy), CAMERA_BACK)
+    if peds is not None and np.size(peds):
+        tries = np.linspace(CAMERA_BACK, CAMERA_BACK_MIN, 8)
+        clear = np.array([np.hypot(*(peds - place(np.full(len(xy), b))[:, None])
+                                   .transpose(2, 0, 1)).min(axis=1) >= CAMERA_PED_CLEARANCE
+                          for b in tries])  # (tries, T)
+        want = np.where(clear.any(axis=0), tries[np.argmax(clear, axis=0)], CAMERA_BACK_MIN)
+        # Pull in ahead of time and let go late, then ease.
+        pad = CAMERA_EASE_STEPS
+        padded = np.pad(want, pad, mode='edge')
+        want = np.array([padded[k:k + 2 * pad + 1].min() for k in range(len(want))])
+        backs = np.convolve(np.pad(want, pad, mode='edge'),
+                            np.ones(2 * pad + 1) / (2 * pad + 1), mode='valid')
+        for a in np.flatnonzero(np.diff(np.r_[False, backs < CAMERA_BACK - 0.05]) > 0):
+            print(f'chase camera closes in to {backs[a:a + 4 * pad].min():.2f} m around step '
+                  f'{a + pad}: a person would walk through it', file=sys.stderr)
+    cam = place(backs)
     heading = np.stack([np.cos(poses[:, 2]), np.sin(poses[:, 2])], axis=1)
     # While the camera is still close behind (the start), look nearer so the robot is in shot.
     near = np.clip(np.hypot(*(cam - xy).T) / CAMERA_BACK, 0.3, 1.0)
@@ -444,20 +737,120 @@ def chase_camera(poses, edges):
             np.column_stack([target, np.full(len(target), TARGET_HEIGHT)]).round(4).tolist())
 
 
+# Cut-away shots (plan_shots): a fixed camera ahead of the robot looking back at it,
+# so the person it steps aside for (from ahead or behind) is in frame with it.
+SHOT_HEIGHT = 2.0        # m; 2.3 looked straight down on the robot at the end of a shot
+SHOT_TARGET_HEIGHT = 0.7
+SHOT_ROBOT_RANGE = (3.2, 10.0)  # m from the camera to the robot during the shot
+SHOT_PED_CLEARANCE = 0.6        # m: nobody walks through the camera
+SHOT_WALL_CLEARANCE = 0.35
+
+
+def blocked(edges, p, q):
+    """Whether segment p-q crosses any wall segment."""
+    a, b = edges[:, 0], edges[:, 1]
+    d, e = q - p, b - a
+    denom = d[0] * e[:, 1] - d[1] * e[:, 0]
+    with np.errstate(divide='ignore', invalid='ignore'):
+        w = a - p
+        t = (w[:, 0] * e[:, 1] - w[:, 1] * e[:, 0]) / denom
+        s = (w[:, 0] * d[1] - w[:, 1] * d[0]) / denom
+    return bool(np.any((np.abs(denom) > 1e-9) & (t > 0) & (t < 1) & (s >= 0) & (s <= 1)))
+
+
+def wall_distance(edges, p):
+    a, b = edges[:, 0], edges[:, 1]
+    ab = b - a
+    t = np.clip(np.einsum('ij,ij->i', p - a, ab) / np.einsum('ij,ij->i', ab, ab), 0, 1)
+    return float(np.min(np.hypot(*(a + t[:, None] * ab - p).T)))
+
+
+def plan_shots(run, edges, windows):
+    """One fixed camera per (first, last) step window, placed on the robot's route ahead
+    of where the window ends, looking back at the robot (target smoothed over 1.5 s)."""
+    xy = np.array([f['robot'][:2] for f in run['frames']])
+    peds = np.array([f['pedestrians'] for f in run['frames']], dtype=float)
+    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
+    target = smooth(xy, SMOOTH_STEPS)
+    shots = []
+    for k0, k1 in windows:
+        best = None
+        for ahead in np.arange(1.0, 6.01, 0.25):
+            at = s[k1] + ahead
+            if at > s[-1]:
+                break
+            base = np.array([np.interp(at, s, xy[:, 0]), np.interp(at, s, xy[:, 1])])
+            nxt = np.array([np.interp(at + 0.5, s, xy[:, 0]), np.interp(at + 0.5, s, xy[:, 1])])
+            along = (nxt - base) / max(np.hypot(*(nxt - base)), 1e-6)
+            side = np.array([-along[1], along[0]])
+            for lateral in np.arange(-1.0, 1.01, 0.25):
+                cam = base + lateral * side
+                if wall_distance(edges, cam) < SHOT_WALL_CLEARANCE:
+                    continue
+                dist = np.hypot(*(xy[k0:k1 + 1] - cam).T)
+                if dist.min() < SHOT_ROBOT_RANGE[0] or dist.max() > SHOT_ROBOT_RANGE[1]:
+                    continue
+                ped_gap = np.hypot(*(peds[k0:k1 + 1] - cam).transpose(2, 0, 1)).min()
+                if ped_gap < SHOT_PED_CLEARANCE:
+                    continue
+                if any(blocked(edges, cam, xy[k]) for k in range(k0, k1 + 1, 5)):
+                    continue
+                # Close at the end but not on top of it, some angle, people well clear.
+                score = (-abs(dist.min() - 3.6) + 0.3 * min(abs(lateral), 0.6)
+                         + 0.5 * min(ped_gap, 1.5))
+                if best is None or score > best[0]:
+                    best = (score, cam, dist.min(), dist.max(), ped_gap)
+        if best is None:
+            print(f'warning: no camera spot for shot {k0}-{k1}', file=sys.stderr)
+            continue
+        _, cam, near, far, ped_gap = best
+        print(f'shot {k0}-{k1}: camera at ({cam[0]:.2f}, {cam[1]:.2f}), robot {near:.1f}-'
+              f'{far:.1f} m away, people >= {ped_gap:.2f} m', file=sys.stderr)
+        shots.append({
+            'start': int(k0), 'end': int(k1),
+            'camera': [round(float(cam[0]), 4), round(float(cam[1]), 4), SHOT_HEIGHT],
+            'target': np.column_stack([target[k0:k1 + 1],
+                                       np.full(k1 + 1 - k0, SHOT_TARGET_HEIGHT)])
+            .round(4).tolist(),
+        })
+    return shots
+
+
 def main():
-    if len(sys.argv) not in (4, 5):
-        sys.exit(__doc__)
-    layout = yaml.safe_load(Path(sys.argv[1]).read_text())
-    run = json.loads(Path(sys.argv[2]).read_text())
-    out = Path(sys.argv[3])
-    furniture_yaml = Path(sys.argv[4]) if len(sys.argv) == 5 else \
-        Path(__file__).with_name('furniture.yaml')
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('layout')
+    parser.add_argument('run')
+    parser.add_argument('out')
+    parser.add_argument('furniture', nargs='?',
+                        default=str(Path(__file__).with_name('furniture.yaml')))
+    parser.add_argument('--shots', default='', metavar='K0:K1,...',
+                        help='cut to a camera ahead of the robot, looking back, for these '
+                             'step ranges (step = sim time / 0.1 s)')
+    parser.add_argument('--drop-pedestrians', default='', metavar='I,J',
+                        help='leave these pedestrians (indices in the run) out of the video')
+    args = parser.parse_args()
+    layout = yaml.safe_load(Path(args.layout).read_text())
+    run = json.loads(Path(args.run).read_text())
+    out = Path(args.out)
+    drop = {int(i) for i in args.drop_pedestrians.split(',') if i}
+    if drop:
+        drop_pedestrians(run, drop)
+        print(f'left out pedestrians {sorted(drop)} (render only)', file=sys.stderr)
     edges = polygon_edges(layout['free_space'])
     poses = np.array([f['robot'] for f in run['frames']])
-    camera, target = chase_camera(poses, edges)
+    recorded = [f['pedestrians'] for f in run['frames']]
     doors = place_doors(layout, edges)
-    furniture = place_furniture(yaml.safe_load(furniture_yaml.read_text()), layout, edges, run)
+    furniture = place_furniture(yaml.safe_load(Path(args.furniture).read_text()), layout,
+                                edges, run)
     flatten_walls(layout, doors, furniture)  # last: edits the polygon the others ray-cast
+    walls = polygon_edges(layout['free_space'])  # as built, after flattening
+    tidy_pedestrians(run, walls, recorded)
+    recast_beams(run, walls, furniture)
+    camera, target = chase_camera(poses, edges,
+                                  np.array([f['pedestrians'] for f in run['frames']]))
+    windows = [tuple(int(v) for v in w.split(':')) for w in args.shots.split(',') if w]
     scene = {
         'free_space': layout['free_space'],
         'keepout': layout.get('keepout', {}),
@@ -465,13 +858,13 @@ def main():
         'furniture': furniture,
         'run': run,
         'camera': camera, 'camera_target': target,
+        'shots': plan_shots(run, walls, windows),
         'lights': ceiling_lights(layout['free_space'], edges),
     }
     out.write_text(json.dumps(scene))
     furniture_check(out.with_name('furniture_check.png'), layout, doors, furniture, run)
     print(f'wrote {out}: {len(doors)} doors, {len(furniture)} furniture items, '
-          f'{len(poses)} steps')
-
+          f'{len(poses)} steps, {len(scene["shots"])} cut-away shots')
 
 if __name__ == '__main__':
     main()

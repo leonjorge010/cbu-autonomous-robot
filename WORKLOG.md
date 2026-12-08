@@ -74,6 +74,55 @@ Later (Ashlyn: the video never shows the robot going around a walking person; on
   lobby armchair is still dropped for option D (a person walks the whole wall it stands on).
 - Final 1080p render of option D → `C:\Users\adavi\Videos\cash_final_optD.mp4`.
 
+Later still (Ashlyn: cut to other angles to see the avoidance, e.g. the person coming up
+behind; people walk into the walls):
+- `prepare_scene.py --shots K0:K1,...`: `plan_shots` puts a fixed camera on the robot's
+  route ahead of where each step window ends, looking back at it (2.0 m high, robot
+  3.2-10 m away, nobody within 0.6 m of the camera, line of sight checked every 0.5 s);
+  `build_scene.py` switches cameras with timeline markers and keys each camera's fill
+  light on only while it is live. Option D: `--shots 405:540,580:700` (sim 40.5-54 s:
+  person 2 following behind, the robot stepping aside, person 3 oncoming while it waits;
+  54-70 s: persons 4 and 7 oncoming). 2.3 m / 2.6 m looked straight down on the robot.
+- `tidy_pedestrians`, render-only, after the walls are flattened. In the sim, people stop
+  at 0.25 m (their disc) from a wall, often end-on, so the 3D body's face and arms were
+  in it: now kept 0.42 m off (worst 0.33 m, 2 frames). Four of option D's eight people
+  bounce between keep-out edges and pace 1-4 m back and forth for the whole run: far
+  from the robot (> 7 m) each back-and-forth under 6 m becomes standing still (cycles
+  start and end at the same turnaround, so nobody jumps; whole-hall walkers keep
+  walking). Pairs closer than 0.6 m are moved apart sideways (one side per pass): option D
+  had two pairs overlapping for up to 9 s away from the robot. Every render-only offset
+  (furniture nudges included) changes ≤ 0.03 m per step, so nobody jumps.
+- Fixed: furniture nudges were computed for items that were then dropped (person 1 jumped
+  0.39 m at the lobby armchair); drops are now decided on a trial copy.
+- Final render → `C:\Users\adavi\Videos\cash_final_optD2.mp4` (scene `v2/scene_optD2.json`).
+
+Evening (Ashlyn, watching runs in 2D: the robot seems to aim at people and only turns
+away when they are very close):
+- `tools/view_runs.py`: interactive player for pick_runs output (floor + close-up,
+  walking arrows, avoidance timeline, keys to switch runs / jump to avoidances).
+- Measured over 126 oncoming passes (p8 candidates): the robot follows its lane (within
+  ~0.1 m from 3 m out), but the decision layer puts that lane only PASS_SEPARATION
+  0.8 m beside the person's line (~0.3 m between bodies), so the sideways gap stays
+  flat at ~0.85 m all the way in and looks like heading at them.
+- `pick_runs.py --separation` (recorded in the run JSON). 40 seeds (100-139), 8 people:
+  0.8 m 36/40 success, 4 person collisions, gap at 5/3/1 m ahead 0.86/0.84/0.93;
+  1.2 m 33/40, 6; 1.6 m 35/40, 4, gap 0.94/1.16/1.43 (median closest 1.48 m). 60 more
+  at 1.6 (140-199): 57/60, 3 collisions; 100 at 1.6: 92% / 7% (vs 87% / 8.5% at 0.8 on
+  the 200-trip eval). Default PASS_SEPARATION left at 0.8.
+- Ashlyn picked seed 107 at 1.6 m. `prepare_scene`: pacing under 2.5 m is held even
+  within 7 m of the robot (unless it is within 2.5 m): two people pacing in the stair
+  lobby crossed each other 4 m from the waiting robot. Shots 115:190,290:345,375:430,
+  810:900 → `C:\Users\adavi\Videos\cash_final_s107.mp4`.
+- One-camera version (no cut-aways): `prepare_scene` now recasts every frame's LiDAR beams
+  against the rendered scene (straightened walls, furniture footprints, table stems and
+  chair legs, people as 0.14 m leg discs where tidying put them). Before, the beams were the
+  sim's, which has no furniture and its people somewhere else, so they went through bins and
+  people. 18% of beams change by > 0.2 m. The chase camera closes in on the robot (eased,
+  down to 1.3 m) wherever someone would walk through it (steps ~126 lobby, ~925 north hall).
+  `--drop-pedestrians 6`: person 6 crossed to the west wall at y 24.5 and paced there for
+  the whole run (person 1 passes the robot there anyway). Scene `v2/scene_s107b.json` →
+  `C:\Users\adavi\Videos\cash_final_s107_onecam.mp4`.
+
 ## 2026-12-06
 
 Blender scene made to look like the real floor, from Ashlyn's 56 photos

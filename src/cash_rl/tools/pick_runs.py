@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from export_trajectory import (  # noqa: E402
     DecisionLayer, HallwayRaycastEnv, LAYOUT, door_points, make_policy, run, use_map,
     write_run)
+from cash_rl.decision import PASS_SEPARATION, PedestrianLaneDecider  # noqa: E402
 
 DT = 0.1
 OVERLAP_GAP = 0.45   # two 0.25 m discs closer than this read as one body
@@ -180,6 +181,8 @@ def main():
     parser.add_argument('--seeds', type=int, default=60)
     parser.add_argument('--min-lane', type=float, default=0.4)
     parser.add_argument('--previews', type=int, default=8)
+    parser.add_argument('--separation', type=float, default=PASS_SEPARATION,
+                        help='decision layer: lane distance (m) from a passed person\'s line')
     parser.add_argument('--out', required=True)
     args = parser.parse_args()
 
@@ -188,7 +191,8 @@ def main():
     env = HallwayRaycastEnv(n_pedestrians=args.pedestrians, yield_prob=args.yield_prob,
                             cross_prob=args.cross_prob, encounter_prob=args.encounter_prob,
                             subgoal_lookahead=1.5)
-    layer = DecisionLayer(env, wait=True, body_check=True)
+    layer = DecisionLayer(env, PedestrianLaneDecider(args.separation), wait=True,
+                          body_check=True)
     policy = make_policy(args.policy)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
