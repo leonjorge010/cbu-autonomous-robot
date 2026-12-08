@@ -27,6 +27,15 @@ CAMERA_MAX_HEIGHT = 2.7  # below the LED strips (2.95 m) and ducts
 TARGET_AHEAD = 1.8     # m ahead of the robot the camera looks at
 TARGET_HEIGHT = 0.6    # m; low enough to keep the robot in frame, high enough to see the ceiling
 CAMERA_PED_CLEARANCE = 1.5  # m between the chase camera and anyone (1.0: they filled the frame)
+# A pedestrian overtaking the robot from behind: the camera climbs to CAMERA_MAX_HEIGHT and
+# looks down nearer the robot, so the pass and the robot's sidestep are both in view; it
+# goes back only once they are fully out of the way.
+OVERTAKE_FROM = 5.0      # m behind the robot: start
+OVERTAKE_LATERAL = 1.8   # m from the robot's line: they are in its way
+OVERTAKE_CLEAR = 3.5     # m ahead of the robot (or off its line): out of the way
+OVERTAKE_HOLD = 10       # steps held after that
+OVERTAKE_TARGET_PULL = 0.6   # look-at point this much nearer the robot
+OVERTAKE_TARGET_HEIGHT = 0.3
 CAMERA_DODGE_TRIGGER = 1.0  # m: dodge only for someone this close (standing by at 1.3 is fine)
 CAMERA_DODGE_HEIGHT = 2.6  # m: rises while dodging so people pass below the view
 CAMERA_WALL_CLEARANCE = 0.35
@@ -761,6 +770,42 @@ def dodge_people(cam, xy, edges, peds):
     return out, lift
 
 
+def overtakes(poses, peds):
+    """[(start, end, i)]: pedestrian i overtakes the robot from behind. start: they are
+    OVERTAKE_FROM m behind it (along its heading, within OVERTAKE_LATERAL of its line);
+    end: OVERTAKE_CLEAR m ahead of it, or off to the side by OVERTAKE_LATERAL, and stays
+    that way (fully out of the way)."""
+    xy, h = poses[:, :2], np.column_stack([np.cos(poses[:, 2]), np.sin(poses[:, 2])])
+    n = np.column_stack([-h[:, 1], h[:, 0]])
+    found = []
+    for i in range(peds.shape[1]):
+        rel = peds[:, i] - xy
+        along, side = (rel * h).sum(axis=1), (rel * n).sum(axis=1)
+        near_line = np.abs(side) < OVERTAKE_LATERAL
+        behind = near_line & (along < -0.5) & (along > -OVERTAKE_FROM)
+        k = 0
+        while k < len(xy):
+            if not behind[k]:
+                k += 1
+                continue
+            # follow this person until they are past (ahead, beside the line) or gone
+            j = k
+            while j < len(xy) and near_line[j] and along[j] < 0.6:
+                j += 1
+            if j < len(xy) and near_line[j] and along[j] >= 0.6:  # passed the robot
+                start = k
+                while start > 0 and near_line[start - 1] and along[start - 1] > -OVERTAKE_FROM:
+                    start -= 1
+                end = j
+                while end < len(xy) - 1 and near_line[end] and along[end] < OVERTAKE_CLEAR:
+                    end += 1
+                found.append((start, end, i))
+                k = end + 1
+            else:
+                k = j + 1
+    return sorted(found)
+
+
 def chase_camera(poses, edges, peds=None):
     """Camera and look-at points per step, trailing along the driven path. With peds
     ((T, n, 2)), the camera steps aside (dodge_people) wherever someone would
@@ -786,18 +831,31 @@ def chase_camera(poses, edges, peds=None):
     lift = np.zeros(len(xy))
     if peds is not None and np.size(peds):
         cam, lift = dodge_people(cam, xy, edges, np.asarray(peds, dtype=float))
+    tilt = np.zeros(len(xy))
+    if peds is not None and np.size(peds):
+        ease_n = CAMERA_EASE_STEPS
+        for a, b, i in overtakes(poses, np.asarray(peds, dtype=float)):
+            print(f'overtake: pedestrian {i} passes the robot, steps {a}-{b}: camera up '
+                  f'and looking down', file=sys.stderr)
+            ks = np.arange(max(a - ease_n, 0), min(b + OVERTAKE_HOLD + ease_n, len(xy) - 1) + 1)
+            w = np.clip(np.minimum(ks - (a - ease_n), (b + OVERTAKE_HOLD + ease_n) - ks)
+                        / ease_n, 0, 1)
+            tilt[ks] = np.maximum(tilt[ks], 0.5 - 0.5 * np.cos(np.pi * w))
     heading = np.stack([np.cos(poses[:, 2]), np.sin(poses[:, 2])], axis=1)
     # While the camera is still close behind (the start), look nearer so the robot is in shot.
     near = np.clip(np.hypot(*(cam - xy).T) / CAMERA_BACK, 0.3, 1.0)
-    target = xy + (TARGET_AHEAD * near)[:, None] * heading
+    target = xy + (TARGET_AHEAD * near * (1 - OVERTAKE_TARGET_PULL * tilt))[:, None] * heading
     cam, target = smooth(cam, SMOOTH_STEPS), smooth(target, SMOOTH_STEPS)
     # Rise while the camera is still close to the robot at the start, so it looks down on it.
     gap = np.hypot(*(cam - xy).T)
     height = np.minimum(CAMERA_HEIGHT + np.clip(CAMERA_BACK - gap, 0, None) * 0.6, CAMERA_MAX_HEIGHT)
     lift = smooth(lift[:, None], SMOOTH_STEPS)[:, 0]
     height = np.maximum(height, CAMERA_HEIGHT + (CAMERA_DODGE_HEIGHT - CAMERA_HEIGHT) * lift)
+    tilt = smooth(tilt[:, None], SMOOTH_STEPS)[:, 0]
+    height = np.maximum(height, CAMERA_HEIGHT + (CAMERA_MAX_HEIGHT - CAMERA_HEIGHT) * tilt)
+    target_z = TARGET_HEIGHT + (OVERTAKE_TARGET_HEIGHT - TARGET_HEIGHT) * tilt
     return (np.column_stack([cam, height]).round(4).tolist(),
-            np.column_stack([target, np.full(len(target), TARGET_HEIGHT)]).round(4).tolist())
+            np.column_stack([target, target_z]).round(4).tolist())
 
 
 # Cut-away shots (plan_shots): a fixed camera ahead of the robot looking back at it,

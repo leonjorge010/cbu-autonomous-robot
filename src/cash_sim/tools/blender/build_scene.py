@@ -44,7 +44,7 @@ LIGHT_ENERGY = 130        # under the open black hall ceiling
 LIGHT_ENERGY_WHITE = 40   # under white ceilings (lobby, learning zones), which bounce more
 CAMERA_FILL_ENERGY = 30   # W, see add_camera_fill
 SHOT_LENS = 22            # mm, cut-away cameras (chase: 20)
-PLAYBACK_SPEED = 2.0      # video seconds = sim seconds / PLAYBACK_SPEED
+PLAYBACK_SPEED = 1.5      # video seconds = sim seconds / PLAYBACK_SPEED (2.0 felt fast)
 HOLD_SECONDS = 2.0        # freeze on the last frame
 BEAM_MAX = 10.0           # the policy sees ranges clipped to 10 m
 PANTS_COLORS = [(0.10, 0.14, 0.26), (0.08, 0.08, 0.09), (0.45, 0.40, 0.30),
