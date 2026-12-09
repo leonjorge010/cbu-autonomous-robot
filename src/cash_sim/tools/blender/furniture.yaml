@@ -1,0 +1,53 @@
+# Furniture and fixtures for the TEGR 2nd floor Blender scene (read by prepare_scene.py).
+# Positions are ESTIMATES from the 2026-12-05 photos and walkthrough video (timestamps were
+# turned into distance along each hall), in the layout frame (x east, y north, meters).
+# Check them with the labeled top view prepare_scene.py writes next to scene.json
+# (furniture_check.png) and correct them here.
+#
+# wall: [x, y, yaw] is a corridor point and the direction of the wall it is on (like the
+#       layout's doors); the item is set against the wall the ray hits.
+# at:   [x, y, yaw] places a free-standing item; yaw is the way its front faces.
+# Items closer than the robot's or a pedestrian's radius to where the recorded run had them
+# are dropped with a warning (the run was simulated without furniture).
+
+wall:
+  # Lit maple display cases with glass shelves (photo tegr203_facing-wall_recessed_showcase).
+  - {kind: display_case, wall: [18.5, 12.0, -1.5708], note: 'south hall, video 0:35'}
+  - {kind: display_case, wall: [29.5, 12.0, 1.5708], note: 'across from 203 (photo name)'}
+  - {kind: display_case, wall: [40.5, 12.0, -1.5708], note: 'south hall, video 1:20'}
+  - {kind: display_case, wall: [14.05, 30.0, 3.1416], note: 'west hall, video 2:40'}
+  - {kind: display_case, wall: [14.05, 47.0, 3.1416], note: 'west hall, video 3:00'}
+  - {kind: display_case, wall: [38.0, 60.0, -1.5708], note: 'north hall, video 4:25'}
+  # Maple seat niche with navy upholstery (video 1:35).
+  - {kind: bench_niche, wall: [47.8, 12.0, -1.5708], note: 'south hall near 204/205'}
+  # Booth: long maple bench niche with a navy back in the notch on the Stair 1 lobby's east
+  # wall (photos stair1_facing-map_east, stair1_facing-tegr230; Ashlyn 12-06).
+  - {kind: bench_niche, wall: [14.05, 17.2, 0.0], width: 4.6, note: 'Stair 1 lobby booth'}
+  # Bins against walls (Ashlyn 12-06: not in the way of chairs).
+  # (0.5 m south of the photo's spot: a recorded pedestrian paces at y = 14.46.)
+  - {kind: bin_black, wall: [14.05, 13.7, 0.0], note: 'beside the lobby booth (photo stair1_facing-map_east)'}
+  - {kind: bin_blue, wall: [35.5, 14.3, 0.0], note: 'LZ2 east wall at the hall (photo tegr203_facing-learningzone2_redzone)'}
+  - {kind: bin_black, wall: [35.5, 13.8, 0.0], note: 'LZ2 east wall at the hall'}
+  - {kind: bin_blue, wall: [27.0, 58.3, 3.1416], note: 'LZ4 west wall at the hall (was inside the wall)'}
+  # Drinking fountains on the back wall of the indent between the restroom doors, which face
+  # each other across it (photo restroom_facing-restroom_men_and_restroom_women; Ashlyn 12-06).
+  - {kind: fountain, wall: [26.6, 13.0, 1.5708], note: 'back wall of the restroom indent'}
+  # Bar counter and stools in front of the triangle mosaic (photo tegr214_facing-learningzone3).
+  - {kind: mosaic_counter, wall: [14.05, 39.45, 3.1416], width: 4.6, note: 'west wall by LZ3'}
+  # Navy geometric panel in a maple frame (photo elevator2_facing-map_east_accent_wall).
+  - {kind: accent_panel, wall: [46.0, 60.0, 1.5708], note: 'north hall by Elevator 2'}
+  # Lime-green column between doors (photo tegr223_facing-tegr222_and_tegr221).
+  - {kind: lime_column, wall: [49.3, 60.0, 1.5708], note: 'north hall east end'}
+
+at:
+  # Navy couches and armchair (photos stair1_facing-tegr201_and_tegr202, stair1_facing-tegr230).
+  - {kind: couch, at: [11.3, 11.25, 1.5708], note: 'lobby, by 201 (back against the wall at y 10.8)'}
+  - {kind: armchair, at: [11.6, 19.05, -1.5708], note: 'lobby north wall, by 230'}
+  # Waste/recycling bins (black with the CBU logo, blue recycling).
+  - {kind: bin_black, at: [16.15, 35.6, 3.1416], note: 'LZ3 by the partition'}
+  - {kind: bin_black, at: [16.15, 36.15, 3.1416], note: 'LZ3 by the partition'}
+
+# Round tables with four chairs, on a grid inside each learning zone (a table is left out
+# where its footprint, chairs included, would overlap another item) (keep-out, so the robot
+# and pedestrians never enter), this far from the zone's edges.
+learning_zone_tables: {pitch: 2.8, margin: 1.3}

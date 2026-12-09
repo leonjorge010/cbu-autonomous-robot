@@ -174,6 +174,10 @@ def main():
                         help='number of moving pedestrians in the hallway')
     parser.add_argument('--yielding-pedestrians', action='store_true',
                         help='pedestrians step around the robot instead of walking into it')
+    parser.add_argument('--yield-prob', type=float, default=0.0,
+                        help='share of pedestrians that step aside for the robot (as evaluate)')
+    parser.add_argument('--cross-prob', type=float, default=0.0,
+                        help='share of pedestrians that cross the corridor (as evaluate)')
     parser.add_argument('--encounter-prob', type=float, default=0.0,
                         help="share of episodes whose first pedestrian starts on the robot's "
                              'route, walking toward it')
@@ -188,6 +192,14 @@ def main():
     parser.add_argument('--decision-layer', action='store_true',
                         help='steer the subgoal lane around pedestrians (cash_rl.decision; '
                              'needs a subgoal lookahead)')
+    parser.add_argument('--wait', action='store_true',
+                        help='the decision layer may stop for a pedestrian (as evaluate --wait)')
+    parser.add_argument('--body-check', action='store_true',
+                        help='the decision layer checks commands against pedestrian motion')
+    parser.add_argument('--scan-tracks', action='store_true',
+                        help='the decision layer sees LiDAR tracks, not true positions')
+    parser.add_argument('--safety', action='store_true',
+                        help='LiDAR safety layer on every command (as evaluate --safety)')
     parser.add_argument('--subgoal-agent', metavar='ZIP',
                         help='a train_subgoal model sets the lane and when to wait instead')
     parser.add_argument('--lane-offset', type=float, default=None, metavar='X',
@@ -220,8 +232,12 @@ def main():
         if not args.subgoal_lookahead:
             parser.error('--lane-offset needs a subgoal lookahead')
         args.subgoal_offset = 0.0  # pinned instead of drawn, as in evaluate
+    if (args.wait or args.body_check or args.scan_tracks) and not args.decision_layer:
+        parser.error('--wait/--body-check/--scan-tracks are part of --decision-layer')
     env = HallwayRaycastEnv(n_pedestrians=args.pedestrians,
                             pedestrians_yield=args.yielding_pedestrians,
+                            yield_prob=args.yield_prob,
+                            cross_prob=args.cross_prob,
                             encounter_prob=args.encounter_prob,
                             subgoal_lookahead=args.subgoal_lookahead,
                             subgoal_offset=args.subgoal_offset or 0.0,
@@ -252,9 +268,15 @@ def main():
     if args.subgoal_agent:
         from cash_rl.subgoal_agent import SubgoalLayer
         stepper = SubgoalLayer(env, args.subgoal_agent)
+    elif args.decision_layer and args.scan_tracks:
+        from cash_rl.tracks import ScanDecisionLayer
+        stepper = ScanDecisionLayer(env, wait=args.wait, body_check=args.body_check)
     elif args.decision_layer:
         from cash_rl.decision import DecisionLayer
-        stepper = DecisionLayer(env)
+        stepper = DecisionLayer(env, wait=args.wait, body_check=args.body_check)
+    if args.safety:
+        from cash_rl.safety import SafetyWrapper
+        stepper = SafetyWrapper(stepper or env)
     frames = run_episodes(env, policy, goals, args.seed, stepper,
                           {'lane_offset': args.lane_offset}
                           if args.lane_offset is not None else None, seeds)

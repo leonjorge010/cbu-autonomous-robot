@@ -3,6 +3,506 @@
 What was done on each work day, newest first. Add a new `## YYYY-MM-DD` section at the top
 for each session: what changed, results with numbers, and what's still open.
 
+## 2026-12-08
+
+Overnight video fixes (Ashlyn's notes on the seed 107 video) and a south hall video.
+
+- Playback 2x -> 1.5x (`build_scene.PLAYBACK_SPEED`; it felt fast). Seed 107 is now 74 s.
+- Overtakes: `prepare_scene.overtakes()` finds a pedestrian passing the robot from behind
+  (from 5 m behind, within 1.8 m of its line, until 3.5 m ahead or off its line, + 1 s);
+  the chase camera climbs to 2.7 m and looks down nearer the robot for that stretch, then
+  eases back. Seed 107 has one (person 1, west hall, steps 269-376); person 3 near the end
+  is oncoming. Pick_runs' "overtaken" kind only means same direction (either one passing).
+- Dodging camera in a narrow hall with no 1 m spot takes the roomiest one.
+- Seed 107 → `C:\Users\adavi\Videos\cash_final_s107_v3.mp4` (scene `v2/scene_s107d.json`).
+- Elevator 1 → 205: 80 seeds (100-179) at separation 1.6, 8 people, `runs/video/r205/s1.6`:
+  64/80 success (10 person collisions, 5 wall, 1 timeout). Picked seed 134 (90 s, 4 sidesteps,
+  0.4 s overlap, 3 real overtakes from behind; seeds 102/117 also have 3 but 29 s/3 s of
+  overlapping people). Scene `v2/scene_205_s134.json` → `C:\Users\adavi\Videos\cash_205_s134.mp4`.
+  The south hall reads much brighter than the others: cream drywall both sides, no grille.
+
+Presentation deck (afternoon): https://claude.ai/artifact/AewNX2Dt3sp37PnZyU2GDv, 16 slides,
+~11.5 min with ~3 min of video, written to the course rubric (problem and users, data, method,
+baseline, results, failures, demo, lessons) and including Jorge's work (floor plan pipeline,
+safety layer, DAgger head-to-head, scan-only student, crash sort).
+- Demo 3, `C:\Users\adavi\Videos\cash_compare_2d.mp4` (25 s): `tools/compare_runs.py` records
+  the same trip with la15 alone and with rule + wait + body check (1 non-yielding pedestrian,
+  tegr_202 → tegr_203b, seeds 0-29: PPO alone 24/30, full 29/30); `tools/compare_clip.py`
+  draws them stacked, top-down. Trips 2 and 28: PPO alone is hit, the full system reaches the
+  door. Trip 3: the full system clips a wall corner at the start (kept as the failure).
+- Chart slide (same la15 s0, 1 head-on, 200 goals): alone 42.0% (11-12), + rule 72.5% (11-02),
+  + held side and wait 82.5%, + body check 95.5% (11-16).
+
+## 2026-12-07
+
+Tape measurements (Ashlyn, at the hall entrances, not counting indents/doorways): south hall
+(202→205) 7'10" = 2.39 m, west hall (230→226) 10' = 3.05 m, north hall assumed = south.
+Doors 3'6" × 8' = 1.067 × 2.438 m.
+- Traced map (`cbu_floor2_layout.yaml`) is narrower by a roughly constant ~0.1 m, not a
+  scale error: south 2.25–2.30 m, west 2.93–2.97 m, north 2.10–2.23 m (0.15–0.2 m short).
+  Likely the floor-plan's thick wall lines eating into the traced corridors. Conservative
+  for the robot (it trained in slightly narrower halls), so the map is left as is; widening
+  the Blender walls alone would make the recorded LiDAR beams stop short of them.
+- `build_scene.py`: doors 1.067 × 2.438 m (`DOOR_WIDTH`, `DOOR_HEIGHT`; were 0.92 × 2.12),
+  elevators 2.6 m tall frames, signs moved out past the wider frames.
+- Tour: LZ3 stop now looks into LZ3 from its south opening instead of at the partition
+  (v3 showed 3 s of maple wall).
+
+Overnight (Ashlyn asleep), `runs/video/overnight_a.sh`, logs in `runs/video/overnight/`:
+video setup (tegr_ppo_la15_s0 + rule decision layer, wait, body check; yield 0.5, cross
+0.34), 200 held-out trips, one seed each:
+
+| pedestrians | success | collision | timeout | time_s |
+|---|---|---|---|---|
+| 6 | 93.5% | 4.0% | 2.5% | 18.5 |
+| 10 | 89.0% | 7.5% | 3.5% | 19.5 |
+| 14 | 87.0% | 8.0% | 5.0% | 20.0 |
+
+Rule (largest count within 3 points of 6 on success and collisions) kept 6: 10 missed by
+0.5 point on collisions, inside the ±3% single-run noise. Final 1080p render of the 6-person
+run → `C:\Users\adavi\Videos\cash_final_p6.mp4`. Also recorded for Ashlyn to choose:
+`elevator1_to_226_p10.json` (seed 0, success, 114 s, 6 passes within 1.5 m, closest 0.68 m);
+its scene `v2/scene_p10.json` drops the lobby couch and armchair (the run drives through
+their spots), not rendered.
+
+Later (Ashlyn: the video never shows the robot going around a walking person; one person
+"looked like it had two heads"):
+- **Bug, `raycast_env.py`:** a crosser that turned at the far wall still took that step
+  along its old heading, into the wall, where every direction then read as blocked: it froze
+  there for the rest of the episode. Two frozen in the same spot rendered as one body with
+  two heads, and the 6-person video's people mostly stood at walls. Fixed (step the turned
+  ones along their new heading); `test_a_crosser_turns_down_the_corridor_at_the_far_wall`
+  now checks they walk on (fails without the fix). Affects every eval with `--cross-prob`.
+- Re-evaluated the video setup with the fix (`runs/video/eval_fixed/`, 200 trips, one seed):
+
+  | pedestrians | success | collision | timeout | time_s |
+  |---|---|---|---|---|
+  | 6 | 93.5% | 4.5% | 2.0% | 18.6 |
+  | 8 | 87.0% | 8.5% | 4.5% | 18.8 |
+  | 10 | 87.0% | 11.0% | 2.0% | 19.0 |
+  | 14 | 86.0% | 13.0% | 1.0% | 19.8 |
+
+  Collisions now climb with crowd size (frozen crossers had been out of everyone's way).
+- `tools/pick_runs.py`: records N seeds of the video setup, scores each success on
+  avoidances of *walking* people (decision layer moved the lane ≥ 0.4 m or waited; that
+  person walking ≥ 0.3 m/s around the closest approach, 0.4–1.6 m away; merged per person),
+  minus seconds of pedestrian overlap near the robot; writes a ranking and top-down preview
+  videos. `export_trajectory.py` now records the decision lane per frame (`lane`) and has
+  `write_run()`. 80 seeds at 6 (74 succeeded) and 60 at 8 (52) in `runs/video/candidates/`;
+  six previews (`Videos\robot_run_options\option_A..F.mp4`). **Ashlyn picked D**: 8 people,
+  seed 24, 104 s, steps aside for 5 walking people, no overlaps
+  (`runs/video/elevator1_to_226_optD.json`).
+- `build_scene.py`: new person model (ellipsoid limbs, rounded torso, neck, hair, hands,
+  shoes, arm swing; per-person height/skin/hair/pants); EEVEE `shadow_pool_size` 1024
+  (the 512 MB default overflowed on most frames); `add_camera_fill`, a 30 W shadowless disk
+  light riding with the camera: people walking right past it stood between ceiling lights
+  and EEVEE (no bounce light) drew them flat, as if see-through. Cycles showed them fine but
+  takes ~4 min/frame on this CPU (no NVIDIA device visible to Windows Blender here).
+- `prepare_scene.py`: `nudge_pedestrians`, render-only: the sim has no furniture, so walkers
+  along the walls went through the display cases and mosaic counter, which used to be
+  dropped. Now eased around them (≤ 0.6 m, ramped over 1 s; option D needs ≤ 0.23 m). The
+  lobby armchair is still dropped for option D (a person walks the whole wall it stands on).
+- Final 1080p render of option D → `C:\Users\adavi\Videos\cash_final_optD.mp4`.
+
+Later still (Ashlyn: cut to other angles to see the avoidance, e.g. the person coming up
+behind; people walk into the walls):
+- `prepare_scene.py --shots K0:K1,...`: `plan_shots` puts a fixed camera on the robot's
+  route ahead of where each step window ends, looking back at it (2.0 m high, robot
+  3.2-10 m away, nobody within 0.6 m of the camera, line of sight checked every 0.5 s);
+  `build_scene.py` switches cameras with timeline markers and keys each camera's fill
+  light on only while it is live. Option D: `--shots 405:540,580:700` (sim 40.5-54 s:
+  person 2 following behind, the robot stepping aside, person 3 oncoming while it waits;
+  54-70 s: persons 4 and 7 oncoming). 2.3 m / 2.6 m looked straight down on the robot.
+- `tidy_pedestrians`, render-only, after the walls are flattened. In the sim, people stop
+  at 0.25 m (their disc) from a wall, often end-on, so the 3D body's face and arms were
+  in it: now kept 0.42 m off (worst 0.33 m, 2 frames). Four of option D's eight people
+  bounce between keep-out edges and pace 1-4 m back and forth for the whole run: far
+  from the robot (> 7 m) each back-and-forth under 6 m becomes standing still (cycles
+  start and end at the same turnaround, so nobody jumps; whole-hall walkers keep
+  walking). Pairs closer than 0.6 m are moved apart sideways (one side per pass): option D
+  had two pairs overlapping for up to 9 s away from the robot. Every render-only offset
+  (furniture nudges included) changes ≤ 0.03 m per step, so nobody jumps.
+- Fixed: furniture nudges were computed for items that were then dropped (person 1 jumped
+  0.39 m at the lobby armchair); drops are now decided on a trial copy.
+- Final render → `C:\Users\adavi\Videos\cash_final_optD2.mp4` (scene `v2/scene_optD2.json`).
+
+Evening (Ashlyn, watching runs in 2D: the robot seems to aim at people and only turns
+away when they are very close):
+- `tools/view_runs.py`: interactive player for pick_runs output (floor + close-up,
+  walking arrows, avoidance timeline, keys to switch runs / jump to avoidances).
+- Measured over 126 oncoming passes (p8 candidates): the robot follows its lane (within
+  ~0.1 m from 3 m out), but the decision layer puts that lane only PASS_SEPARATION
+  0.8 m beside the person's line (~0.3 m between bodies), so the sideways gap stays
+  flat at ~0.85 m all the way in and looks like heading at them.
+- `pick_runs.py --separation` (recorded in the run JSON). 40 seeds (100-139), 8 people:
+  0.8 m 36/40 success, 4 person collisions, gap at 5/3/1 m ahead 0.86/0.84/0.93;
+  1.2 m 33/40, 6; 1.6 m 35/40, 4, gap 0.94/1.16/1.43 (median closest 1.48 m). 60 more
+  at 1.6 (140-199): 57/60, 3 collisions; 100 at 1.6: 92% / 7% (vs 87% / 8.5% at 0.8 on
+  the 200-trip eval). Default PASS_SEPARATION left at 0.8.
+- Ashlyn picked seed 107 at 1.6 m. `prepare_scene`: pacing under 2.5 m is held even
+  within 7 m of the robot (unless it is within 2.5 m): two people pacing in the stair
+  lobby crossed each other 4 m from the waiting robot. Shots 115:190,290:345,375:430,
+  810:900 → `C:\Users\adavi\Videos\cash_final_s107.mp4`.
+- One-camera version (no cut-aways): `prepare_scene` now recasts every frame's LiDAR beams
+  against the rendered scene (straightened walls, furniture footprints, table stems and
+  chair legs, people as 0.14 m leg discs where tidying put them). Before, the beams were the
+  sim's, which has no furniture and its people somewhere else, so they went through bins and
+  people. 18% of beams change by > 0.2 m. The chase camera closes in on the robot (eased,
+  down to 1.3 m) wherever someone would walk through it (steps ~126 lobby, ~925 north hall).
+  `--drop-pedestrians 6`: person 6 crossed to the west wall at y 24.5 and paced there for
+  the whole run (person 1 passes the robot there anyway). Scene `v2/scene_s107b.json` →
+  `C:\Users\adavi\Videos\cash_final_s107_onecam.mp4`.
+- Closing in on the robot in the Stair 1 lobby hid the crowd it was weaving through.
+  Now the chase camera dodges instead (`dodge_people`): where someone would come within
+  1 m of it, it holds one offset in the robot's frame for that stretch (sideways up to
+  2.5 m and/or back up to 4.4 m, aiming for 1.5 m from everyone, relaxing to 1.25/1.0),
+  eased in/out over 1.5 s, rising to 2.6 m so people pass below the view; pulling in is the
+  last resort. Lobby: 0.5 m right, 3.2 m back. Scene `v2/scene_s107c.json` →
+  `C:\Users\adavi\Videos\cash_final_s107_onecam2.mp4`.
+
+## 2026-12-06
+
+Blender scene made to look like the real floor, from Ashlyn's 56 photos
+(`OneDrive\Pictures\Engineering_Second_Floor`) and 5.5 min walkthrough video
+(`Videos\Engineering_Second_Floor`: Stair 1 → south hall to 205 and back → west hall → north
+hall to 221/Elevator 2 → back to Stair 1; OpenCV reads the .MOV upside down, rotate 180°).
+
+- `tools/blender/make_textures.py PHOTO_DIR OUT_DIR`: tileable textures (lighting flattened,
+  cross-faded seams) for the polished concrete floor (desaturated: the phone shot it warm),
+  learning-zone carpet, charcoal line wallcovering, Learning Zone 3's triangle mosaic, and a
+  drawn white egg-crate grille. `build_scene.py` reads them from `textures/` next to SCENE.json
+  (copy them, Windows Blender can't follow a WSL symlink); missing ones fall back to flat color.
+- `build_scene.py`: open black ceiling at 3.3 m (walls 3.4 m) with grey ducts/pipes and a
+  hanging linear LED strip along each hall; teal duct, orange cable tray and red pipe in the
+  north hall east of x = 36; white ceilings with downlights over the Stair 1 lobby and the
+  learning zones; grille on the atrium side of the west hall and the north hall west of LZ4;
+  mosaic on the LZ3 block; carpet in the learning zones; Stair 1 is now an open well with a
+  slatted black railing and maple cap instead of a solid block; maple doors with a narrow
+  window in a charcoal floor-to-ceiling surround, navy restroom doors; AgX Medium High
+  Contrast; lights dimmed under white ceilings (the lobby blew out).
+- `prepare_scene.py`: chase camera looks 1.8 m ahead (was 1.2 m), nearer while it's still close
+  behind at the start so the robot is in the first frame; lens 20 mm (was 22).
+- Test stills ~3 s each at 40%. Preview `C:\Users\adavi\Videos\cash_preview_v2.mp4` (40%).
+
+Afternoon, after Ashlyn's review of preview v2:
+- The triangle mosaic is on the map-west wall of the west hall beside LZ3 (behind a bar
+  counter with stools), not on the LZ3 block; that block is a maple partition with a TV.
+- The goal's door is drawn open: `prepare_scene.py` cuts a 1.0 × 1.4 m doorway into the room
+  behind it and puts the goal ring/beacon 0.7 m inside (the robot still stops at the corridor
+  goal, as trained).
+- Furniture from `tools/blender/furniture.yaml` (positions ESTIMATED from photos and video
+  timestamps, notes say which): 6 lit maple display cases, a maple/navy bench niche, the
+  restroom drinking fountains, the LZ3 mosaic counter and stools, Elevator 2's navy panel
+  (`navy_panel.jpg`), the lime column, the lobby couch and armchair, black CBU and blue
+  recycling bins, round tables with 4 chairs on a 2.8 m grid in each learning zone.
+  `prepare_scene.py` drops any item the recorded run's robot (0.33 m) or pedestrians (0.25 m)
+  come too close to, and writes `furniture_check.png` (labeled top view) next to scene.json.
+- `build_scene.py --look X,Y,Z,TX,TY,TZ` renders extra stills from anywhere (to check
+  furniture off the robot's route). Preview `C:\Users\adavi\Videos\cash_preview_v3.mp4`.
+
+Evening, after Ashlyn approved v3 (mosaic wall confirmed):
+- Goal door closed again, per Ashlyn: the open door and doorway cut are removed; the goal
+  ring/beacon stands at the run's goal, in the hall in front of 226.
+- `build_scene.py --tour`: a 106 s walk-through of the whole floor (`TOUR` waypoints and
+  look stops: Elevator 1, Stair 1 lobby, LZ2, south hall to 205 and back, LZ3 and the
+  mosaic, 226 and the goal, LZ4, Elevator 2, 221), robot/pedestrians/trail hidden. Path
+  checked at ≥0.46 m from every wall. `C:\Users\adavi\Videos\cash_tour.mp4` (40%).
+- Washed-out walls: area lights 500/100 W → 130/40 W (`LIGHT_ENERGY`, `LIGHT_ENERGY_WHITE`);
+  AgX had pushed the cream walls to white. Narrowing the light spread didn't help.
+- From Ashlyn's tour review: `prepare_scene.py` straightens the traced wall behind each
+  door (±0.6 m), elevator (±0.95 m) and fountain (`flatten_walls`; render only, jogs under
+  0.45 m): elevators sat in 0.9 m notches that hid their sides, and wall jogs cut through
+  205 and 221 (228b is a real opening, left alone). Elevators 1.75 × 2.45 m (were 1.4 × 2.3).
+  Restroom doors face each other across the indent between them, fountains on its back wall
+  (`RENDER_DOOR_POSES`, photo restroom_facing-restroom_men_and_restroom_women).
+  Tour re-rendered: `C:\Users\adavi\Videos\cash_tour_v2.mp4`.
+- From the v2 tour: bins against walls and clear of the tables (LZ2 east wall at the hall,
+  as in photo tegr203_facing-learningzone2_redzone; beside the new lobby booth; LZ4's west
+  wall, where the old one was inside the wall). The Stair 1 lobby booth is a 4.6 m
+  `bench_niche` in the notch on its east wall. Tables (with chairs) are left out wherever
+  they'd overlap another item (`rects_overlap`); LZ2 and LZ3 lost one each. Couch pulled
+  0.2 m out of the wall. Tour: `C:\Users\adavi\Videos\cash_tour_v3.mp4`.
+
+Open: photo names `tegr202b`/`tegr203a` (south wall, across from the restrooms) aren't in the
+layout; furniture positions need Ashlyn's check; LiDAR beams were recorded without furniture,
+so a beam can pass through a display case or bin.
+
+## 2026-12-05
+
+Branch `presentation` (off `scan-body-check`, local only). The professor asked for a 3D model of
+an engineering-building floor and a video of the trained bot navigating it, for the presentation
+on **Wed 2026-12-09**. Blender chosen over Gazebo for looks.
+
+**Housekeeping.** Committed the scan-track work (`f027eee` on `scan-body-check`, with the 11-20
+entry below) and the keep-out shading in `view_env` on `main` (`83dac25`). Neither is pushed.
+
+**Pipeline** (motion is a real closed-loop rollout; Blender only replays it):
+1. `src/cash_rl/tools/export_trajectory.py`: la15 + rule/wait/body check from one layout door to
+   another, writing pose, pedestrians, goal, subgoal and the 36 observed ranges per 0.1 s step to
+   JSON. `--tries` keeps the first seed that succeeds with ≥2 pedestrians within 1.5 m and prints
+   every seed tried. First run: `runs/video/elevator1_to_226.json`, `tegr_ppo_la15_s0`,
+   elevator 1 → TEGR 226 (50.7 m), **6 pedestrians** (with 4 the robot rarely meets anyone over
+   ~140 m of corridor; label the video accordingly). Seed 0 timed out; seed 1 succeeded in 103 s,
+   3 pedestrians within 1.5 m (closest 0.78 m).
+2. `src/cash_sim/tools/blender/prepare_scene.py`: layout YAML + run → `runs/video/scene.json`
+   (Blender's Python has no PyYAML). Places 21 doors in their walls (`tegr_216` faces an opening and
+   is skipped), a 3 m grid of 49 ceiling lights, and a chase camera trailing the robot along its
+   driven path (so it stays in the corridor around corners).
+3. `src/cash_sim/tools/blender/build_scene.py`, run by `blender.sh` (Windows Blender 5.3 headless
+   via WSL interop): building as a solid block with the corridors cut out, floor, ceiling with
+   light panels, doors with room signs, elevators, robot to URDF dimensions, walking pedestrians,
+   LiDAR beams, goal, subgoal, trail, chase and top cameras. `--render F,...` for test PNGs,
+   `--video X.mp4` (needs even dimensions: `--percent 40` works, 33 doesn't), `--frames-dir`.
+
+**Render speed.** Windows sees only an Intel Iris Xe: no NVIDIA device or driver, despite
+CLAUDE.md's RTX 4060 (Ashlyn to check the laptop's GPU mode). So EEVEE only, no GPU Cycles. Preview
+`C:\Users\adavi\Videos\cash_preview.mp4` (768×432, 1286 frames, 54 s at 2× playback) took ~38 min,
+~2.1 s/frame. A full 1080p render will need an overnight run (4 h+); consider fewer samples.
+A copy of the scene is in `C:\Users\adavi\Documents\cash_video\floor2.blend`, for looking around only:
+the scripts rebuild it from scratch.
+
+**Next**
+1. Ashlyn's photos (floor, wall, classroom door with sign, elevators, atrium railing; tape-measure a
+   corridor width to check the ±2–5% scale) → textures in `build_scene.py`.
+2. Lighting (walls still flat/gray), a better opening shot (robot starts against the elevator wall),
+   an angled aerial fly-in instead of the flat top view, maybe a longer route around the U
+   (e.g. TEGR 205 → 221).
+3. Ashlyn's feedback on the preview (camera, beams, speed, people).
+4. Overnight final render Monday; video edit and slides Tuesday.
+
+## 2026-11-20
+
+**3-seed baseline (step 1), `runs/queue_base3.txt`, all 13 jobs OK.** Rule + wait + body check,
+new crossers, yield 0.5, cross 0.34, encounters 1, 200 held-out goals; success (3-seed mean for
+`tegr_ppo_la15_s0/s1/s2`). This table replaces every older pedestrian number.
+
+| | la15 | la15 + `--safety` | `downhill` |
+|---|---|---|---|
+| TEGR, no pedestrians | 97.8% | 99.0% | 100% |
+| TEGR, 1 head-on | 95.3% | 95.8% | 97.5% |
+| TEGR, 1 mix | 95.5% | 96.5% | 97.0% |
+| TEGR, 4 head-on | 91.8% | 93.0% | 95.5% |
+| TEGR, 4 mix | 93.3% (coll 3.0, timeout 3.7) | 94.0% (coll 1.8, timeout 4.2) | 95.0% |
+| Unseen hallway, no pedestrians | 99.3% | | 100% |
+| Unseen hallway, 1 head-on | 92.0% | | 90.5% |
+| Unseen hallway, 1 mix | 91.7% | | 94.0% |
+
+`--safety` mostly trades collisions for timeouts. Files: `runs/eval_base3_<test>[_safety]_<model>.txt`,
+`runs/eval_base3_hall_*`.
+
+**Body check on scan tracks (step 3).** `ScanDecisionLayer` now feeds the tracker's positions and
+velocities to the lane choice, wait/escape *and* the body check (the old version leaked true
+positions into wait/escape), so `evaluate/view_env --scan-tracks --body-check` work. The
+privileged path is bit-identical (30 goals, 4 mix). `view_env` also gains `--yield-prob`,
+`--cross-prob`, `--wait`, `--body-check`, `--scan-tracks` and `--safety`. Tracker
+(`tracks.py`): center = nearest return + `PERSON_RADIUS` along the mean bearing (bias −0.216 →
+−0.015 m, median position error 0.227 → 0.049 m); velocity = least-squares slope over
+`VELOCITY_WINDOW` positions; stable track ids with `carry_sides` so the decider's chosen side
+survives track reordering. 124 tests pass (new ones in `test_tracks.py`).
+
+Scan tracks vs privileged, success (3-seed mean la15 / `downhill`), window 5:
+
+| | privileged | scan tracks |
+|---|---|---|
+| 1 head-on | 95.3 / 97.5% | 89.0 / 90.5% |
+| 1 mix | 95.5 / 97.0% | 93.7 / 95.0% |
+| 4 head-on | 91.8 / 95.5% | 83.7 / 85.0% |
+| 4 mix | 93.3 / 95.0% | 91.5 / 91.0% |
+
+Head-on loses 6–12 points, mix 2–4. Before hits the tracker was accurate in position (3 cm), so
+the stable-id fix changed nothing. Ablation (`downhill`, 1 head-on, 150 seeds, privileged 0
+hits): scan 12 hits; true velocities for the body check 3; true positions 8 → the **tracked
+velocity** is the cost (sideways jitter p90 0.23–0.35 m/s from bearing quantization). Window
+3/5/10/15 → 9/12/4/6 hits; set `VELOCITY_WINDOW` = 10. With it, 1 head-on: la15 90.5%,
+`downhill` 90.0% (barely better). A WSL restart killed the rest of that run: 4 head-on, 1 mix and
+4 mix with window 10 still need running (`runs/eval_scanbc.sh`; older files kept as
+`runs/eval_scanbc_v1_*`/`v2_*`).
+
+**Next:** rerun the window-10 scan evals; a better velocity estimate (e.g. a constant-velocity
+Kalman filter, or fit only along the walking axis); then merge this branch with
+`fix-a-body-check`.
+
+## 2026-11-16 (crossers)
+
+The mix timeouts left after the body check (10% with 1 person, 15.5% with 4) were crossers, not a stand-off: a crosser turned back at each wall and paced across the corridor for the rest of the episode (15, 31 and 34 turnarounds over 31–65 s on three seeds) while the robot waited 1–3 m back. All 20 one-person timeouts and 28 of 31 four-person ones had a crosser nearest the robot. Real people cross once.
+
+`raycast_env.py`: a crosser now crosses once, then at the far wall turns down the corridor (left or right at random, the other way if that is a wall, back only in a dead end) and walks on as an ordinary walker (`_turn_crossers`, `_pedestrian_crossing`). `cross_prob` 0 is unchanged, so non-mix seeds reproduce; **mix numbers from before this change (jobs 207–217 and the body-check entry below) used pacing crossers and are not comparable.** 103 tests pass (1 new).
+
+Same 200 goals, rule + wait, yield 0.5, cross 0.34 (success / collision / timeout):
+
+| | old crossers, body check | new crossers | new crossers, body check |
+|---|---|---|---|
+| `downhill`, 1 person | 86.5 / 3.5 / 10.0 | 93.5 / 5.5 / 1.0 | **97.0 / 2.0 / 1.0** |
+| `downhill`, 4 people | 79.0 / 5.5 / 15.5 | 91.0 / 7.0 / 2.0 | **95.0 / 1.5 / 3.5** |
+| `tegr_ppo_la15_s0`, 1 person | 85.0 / 14.5 / 0.5 | 92.0 / 7.0 / 1.0, 16.3 s | **96.0 / 3.0 / 1.0**, 16.6 s |
+
+Pacing crossers also caused crashes: collisions fell without the body check too, and la15's unexplained 14.5% mix collisions are down to 3.0%. Left with the body check: 2 wall hits per mix test, 1–2 `lane_clear`, 1–3.5% timeouts.
+
+**Next** (in suggested order; no training needed until step 5):
+1. **3-seed baseline.** Per the repo convention (±3% per run), score `tegr_ppo_la15_s0/s1/s2` (all local under `~/ros2_ws/runs/`) and `downhill` on empty floor, 1 head-on, 1 mix, 4 head-on and 4 mix, with `--decision-layer --wait --body-check` and the new crossers. That table replaces every older pedestrian number. Run evaluations in parallel with `OMP_NUM_THREADS=1`.
+2. **Jorge scores `tegr_dagger_dh_s0`** the same way on the lab (its weights are not local), so both motion models sit in one table.
+3. **Body check on scan tracks.** `evaluate --scan-tracks --body-check` is refused for now: the check reads true pedestrian positions. Give `ScanDecisionLayer` the tracker's positions and velocities for `_rollout_gaps`/`_measured_velocities`, then compare against the privileged numbers (the passing rule lost ~2 points to the tracker before). Needed before the robot can use it.
+4. **What is left.** Let `tools/crash_causes.py` drive a saved model as well as `downhill`, then sort the remaining 2–5% (2 wall hits per mix test, 1–2 `lane_clear`, 1–3.5% timeouts). For the wall hits, try `--safety` together with `--body-check`.
+5. **Retrain only if it helps.** The rule with the body check now clearly beats job 215, which was Jorge's bar for another imitation run. `dagger --teacher downhill --decision-layer --wait` has no `--body-check` yet; add it, then a DAgger run from `tegr_dagger_dh_s0` could build the behavior into the policy. Only worth it if the policy should work without the layer, since the layer already lifts la15 to 95–96% unchanged.
+6. **Merge.** Open a PR `fix-a-body-check` → `jorge/model` for Jorge to review. `jorge/model` → `main` will conflict on README.md and CLAUDE.md, and `main` has 2 commits not on `jorge/model` (`9d5d73f` WORKLOG 11-04, `a5a4b21` view_env --map). Then update CLAUDE.md (`decision.py` body check, crossers turning down the corridor) and `docs/MODELS.md`.
+7. **Robot.** The body check is pure numpy, like `safety.py`, so it can run on the Jetson next to it once step 3 is done.
+
+## 2026-11-16 (body check)
+
+Branch `fix-a-body-check` off `jorge/model`. Re-ran `tools/crash_causes.py --detail` on job 215's 200 held-out goals (scores matched). In 73 of the 83 `lane_clear` crashes the lane sat ≥ 0.7 m from the person (median 0.80 m). The robot's center was 0.55 m from them, about 0.24 m short of its lane, mostly with the person alongside (53/83). The lane is right, the body is late: `downhill` drops to 0.1 speed whenever its heading error passes 0.4 rad, so it turns nearly in place mid-pass and stops gaining sideways.
+
+Two changes in `decision.py`:
+- **Bug fix.** `DecisionLayer` stored pedestrian positions *after* each step, so `_stopped()` always measured zero motion and every walker counted as stopped (a 0.81 m/s walker read "stopped" 11/11 times). The escape then drove past them at 60–100%. Positions are now stored before the step. Alone this barely moves the scores (1 head-on 86.0 / 13.5 / 0.5; 4 mix 69.0 / 18.5 / 12.5).
+- **Body check** (`DecisionLayer(body_check=True)`, `evaluate --body-check`, `crash_causes --body-check`; off by default so old numbers reproduce). With someone within 3.5 m, the command is rolled out 1.5 s (turn for 0.6 s, then straight; env accel limits) against each person's measured velocity. If the footprint would come within 0.10 m of anyone, the closest of 54 candidate commands (6 speeds incl. reverse × 9 turn rates) that keeps 0.10 m and hits no wall is sent instead, or the widest-gap one if none does. Privileged positions; not wired to `--scan-tracks` yet.
+
+`downhill`, rule + wait, same 200 goals (success / collision / timeout):
+
+| Test | job 215 | body check |
+|---|---|---|
+| 1 person, head-on | 86.5 / 13.5 / 0 | **97.5 / 2.0 / 0.5** |
+| 1 person, mix | 80.0 / 12.0 / 8 | **86.5 / 3.5 / 10.0** |
+| 4 people, head-on | 77.0 / 23.0 / 0 | **95.5 / 4.5 / 0** |
+| 4 people, mix | 69.0 / 20.0 / 11 | **79.0 / 5.5 / 15.5** |
+
+Same weights, no training (`evaluate`, 1 person, rule + wait):
+
+| | head-on | head-on + body check | mix | mix + body check |
+|---|---|---|---|---|
+| `tegr_ppo_la15_s0` final | 82.5 / 17.5 / 0, 16.0 s | **95.5 / 4.5 / 0**, 16.8 s | 79.5 / 20.0 / 0.5, 15.9 s | 85.0 / 14.5 / 0.5, 16.4 s |
+| `downhill` | 86.0 / 13.5 / 0.5, 18.5 s | 97.5 / 2.0 / 0.5, 19.3 s | 80.0 / 11.0 / 9.0, 18.0 s | 86.5 / 3.5 / 10.0, 18.9 s |
+
+Costs about 0.8 s per trip. 102 tests pass (decision, tracks, raycast env; 3 new).
+
+Open: mix timeouts (10–15.5%) are now the main failure (later traced to pacing crossers, see 2026-11-16 (crossers)); la15's 14.5% mix collisions with the check on (vs 3.5% for `downhill`) are unexplained (`crash_causes` only drives `downhill`); the check on scan tracks instead of true positions; `tegr_dagger_dh_s0` not scored (weights on the lab).
+
+## 2026-11-12 (blind student)
+
+Job **217** `tegr-dagger-blind` (COMPLETED, 21 min 44 s, exit 0) trained `tegr_dagger_blind_s0` on the lab. The teacher was downhill under the held-side rule. The student saw a center subgoal only (`dagger --blind`), starting from `tegr_dagger_dh_s0`, map `cbu_floor2`, 1 pedestrian, encounter 0.7, yield 0.5, cross 0.34, lookahead 1.5 m, 16 rounds × 60k steps, lr 1e-4, 8 workers, seed 0. Held-out evals used no decision layer. In-training encounter eval (100 episodes, yield and cross on) peaked at 69% and finished at 66%.
+
+200 held-out goals, rule off. `final_model.zip` beat `best_model.zip` on every shared row.
+
+| Test | final success / hit / timeout / time | best |
+|---|---|---|
+| Empty | 99.0% / 1.0% / 0% / 17.7 s | 98.5% / 1.5% / 0% / 18.0 s |
+| 1 head-on | 51.5% / 48.5% / 0% / 14.7 s | 48.5% / 51.5% / 0% / 14.3 s |
+| 1 mix | 71.5% / 28.5% / 0% / 16.7 s | 70.0% / 29.5% / 0.5% / 16.9 s |
+| 4 head-on | 47.5% / 52.5% / 0% / 14.2 s | |
+| 4 mix | 57.5% / 42.5% / 0% / 16.3 s | |
+
+Same-job downhill with the rule reprinted job 215: 1 head-on 86.5% / 13.5% / 0% / 18.4 s, 1 mix 80% / 12% / 8% / 18.0 s. The scan-only student is about 10 points above the old rule-off net (40.5% head-on) and well short of the rule (83% / 81% / 75.5% / 65%). Empty floor held. `tegr_dagger_dh_s0` stays the default. Weights are on the lab only.
+
+## 2026-11-12 (crashes)
+
+Sorted the lane follower's crashes on the same 200 held-out goals (`tools/crash_causes.py`). The scores match job 215, so it is the same test. On every setting the largest pile is `lane_clear`: the lane line is a full pass away from the person, and the robot's body is still against them (edge gap about 0.05 m, person alongside).
+
+| Test | success | collision | timeout | lane_clear share of crashes |
+|---|---|---|---|---|
+| 1 person, head-on | 86.5% | 13.5% | 0% | 15 / 27 |
+| 1 person, mix | 80.0% | 12.0% | 8% | 18 / 24 |
+| 4 people, head-on | 77.0% | 23.0% | 0% | 22 / 46 |
+| 4 people, mix | 69.0% | 20.0% | 11% | 28 / 40 |
+
+Treating that gap as blocked and yawing with no forward speed moved the head-on collisions to 16.0%. Creeping toward the passing side instead moved them to 15.5%. Neither fell, so `decision.py` is unchanged.
+
+## 2026-11-12 (compare)
+
+Job **216** `tegr-compare` scored `tegr_ppo_la15_s0` (Ashlyn) and `tegr_dagger_dh_s0` (Jorge) on the same 200 held-out TEGR goals. Same 1.5 m subgoal, center lane unless the held-side rule moves it, same wait. No training.
+
+| Test | la15 success / hit / timeout / time | dagger success / hit / timeout / time |
+|---|---|---|
+| Empty corridor | 85.5% / 14.5% / 0% / 14.2 s | 96.5% / 3.5% / 0% / 16.5 s |
+| 1 person, head-on, rule | 82.0% / 18.0% / 0% / 15.1 s | 83.0% / 16.5% / 0.5% / 19.0 s |
+| 1 person, mix, rule | 76.5% / 23.5% / 0% / 15.0 s | 81.0% / 15.5% / 3.5% / 19.1 s |
+| 4 people, head-on, rule | 75.5% / 24.0% / 0.5% / 15.6 s | 75.5% / 24.5% / 0% / 19.6 s |
+| 4 people, mix, rule | 65.0% / 35.0% / 0% / 14.8 s | 65.0% / 32.0% / 3.0% / 18.7 s |
+| 1 person, head-on, no rule | 42.0% / 58.0% / 0% / 9.5 s | 40.5% / 59.5% / 0% / 10.9 s |
+
+With the shared rule the two models tie once people are in the corridor, except the mixed single person, where dagger crashes less (15.5% vs 23.5%). Dagger is clearly ahead on an empty corridor. la15 is about 4 s faster on every test. Neither policy avoids a head-on person without the rule (~41%).
+
+`tools/crash_causes.py` replayed `downhill` on those same 200 goals. The success rates match job 215 on the one-person tests. Most crashes are `lane_clear`: the passing lane did not overlap the person, and the robot still hit them.
+
+| Test | success / hit / timeout | lane_clear share of crashes |
+|---|---|---|
+| 1 person, head-on | 86.5% / 13.5% / 0% | 15/27 |
+| 1 person, mix | 80.0% / 12.0% / 8% | 18/24 |
+| 4 people, head-on | 77.0% / 23.0% / 0% | 22/46 |
+| 4 people, mix | 69.0% / 20.0% / 11% | 28/40 |
+
+## 2026-11-12
+
+The mix-only crash jump arrived with the crossing-side update and stayed through the speed changes (jobs 211–213). Job **215** keeps the passing side for the whole pass (job 213's speeds, side chosen once). Same 200 goals. Keep: mix crashes fell 18% → 12% and timeouts stayed at 8%, under the 9% cap. Head-on did not move. No training.
+
+| | success | collision | timeout | time |
+|---|---|---|---|---|
+| downhill, head-on | 86.5% | 13.5% | 0% | 18.4 s |
+| dagger final, head-on | 83.0% | 16.5% | 0.5% | 19.0 s |
+| downhill, mix | 80.0% | 12.0% | 8.0% | 18.0 s |
+| dagger final, mix | 81.0% | 15.5% | 3.5% | 19.1 s |
+
+Job 213's mix was 18% collisions and 2% timeouts. Job 210's mix was 11% and 9%. The lab `decision.py` is this held-side file (`94c97516cadb76979babe0b95519e404`).
+
+`jorge/model` is pushed from the local commits (map goals and the merge). `origin/main` is still Ashlyn's `d19a6a1`. The uncommitted teacher code is not on either branch. Model training still starts from `tegr_dagger_dh_s0/final_model.zip`.
+
+## 2026-11-11 (drive)
+
+Job 210 left the mix timeouts at 9% and the crashes at 11%. The escape now drives a stopped person at full speed when one side has room, keeps backing up while neither side does (and holds if a wall is behind), and picks a crossing person's side again each step. Local decision tests passed (18). Job **211** finished in 7 minutes. Same four scores, job 210 in parentheses.
+
+| | old encounters | mix |
+|---|---|---|
+| `downhill` | 87.0% / 13.0% hit / 0% timeout / 18.6 s (86.0 / 13.5 / 0.5 / 18.5) | 80.5% / **17.5%** hit / **2.0%** timeout / 18.1 s (80.0 / 11.0 / 9.0 / 18.0) |
+| dagger final | 83.0% / 17.0% / 0% / 19.0 s (83.5 / 16.0 / 0.5 / 19.4) | 80.0% / 19.5% / 0.5% / 19.1 s (81.0 / 16.5 / 2.5 / 19.2) |
+
+Full speed cut the mix timeouts and turned them into crashes. Job **212** turns clear first, then drives. It did not help: mix `downhill` 80.0% / 18.0% hit / 2.0% timeout / 18.0 s, and the dagger final 80.0% / 20.0% / 0% / 19.0 s. Head-on stayed 86.5% / 13.5%. Job **213** passes a stopped person at 60% speed until they are 0.8 m to the side, and only then goes full speed. It finished identical to 212: mix `downhill` 80.0% / 18.0% hit / 2.0% timeout, dagger final 80.0% / 20.0% / 0%. Head-on stayed 86.5% / 13.5%. The speed tweaks are not the lever. The mix-only crash jump arrived with the crossing-side update and did not move after that. Stop. Job 210 (creep, side held) is the better teacher of the night: mix crashes 11% rather than 18%, timeouts 9%. The lab file is the job 213 rule. Do not train.
+
+## 2026-11-11 (teacher)
+
+The stop is not the missing piece (job 207), and another imitation of it gained about a point (job 208). Keep `tegr_dagger_dh_s0/final_model.zip`. The teacher now holds still for 0.3 s, keeps holding if the person is walking off the lane, otherwise creeps to the side that has room, and backs up for at most 2 s when the corridor has no such side. While someone is closing inside 3 m the subgoal and the followed lane pull in to 0.5 m, and a lane stays on through the last metres while someone is still ahead. Local tests passed (96). Lab copies of `decision.py` and the raycast hook compiled. Job **210** `tegr-teacher-eval` finished in 7 minutes (`COMPLETED`, exit 0). Same 200 goals as 207, decision layer and the new wait on. Job 207 in parentheses.
+
+| | old encounters | mix (yield 0.5, cross 0.34) |
+|---|---|---|
+| `downhill` | 86.0% / 13.5% hit / 0.5% timeout / 18.5 s (was 84.0 / 16.0 / 0 / 17.8) | 80.0% / 11.0% hit / 9.0% timeout / 18.0 s (was 81.0 / 11.0 / 8.0 / 18.0) |
+| dagger final, same weights | 83.5% / 16.0% hit / 0.5% timeout / 19.4 s (was 75.5 / 24.0 / 0.5 / 18.0) | 81.0% / 16.5% hit / 2.5% timeout / 19.2 s (was 76.0 / 23.5 / 0.5 / 18.3) |
+
+`downhill` did not beat job 207: head-on crashes fell 2.5 points and the mix was unchanged, timeouts included. The learned weights, with no new training, gained about 8 and 5 points because the nearer subgoal and the creep/backup now steer them. About a second slower. Do not start another imitation until the teacher itself beats 207.
+
+## 2026-11-11 (later)
+
+The 17.5% collisions left on `downhill` are the passing rule with no way to stop. Wait is a wrapper, so it can be scored on the existing dagger final without retraining: if the chosen lane still leaves a person inside the robot, the command is held at zero until they have passed or a lane opens (`DecisionLayer(wait=True)`, `evaluate --wait`). People are no longer one behavior. Each person is the old non-yielding walker, a yielder (`--yield-prob`), or a crosser at 1.0–1.4 m/s (`--cross-prob`); both probabilities default to 0 so old seeds stay the same.
+
+Lab jobs, not committed. **207** `tegr-wait-eval` finished. Same 200 held-out goals, decision layer, wait on. Previous numbers without the wait were downhill 82.5% / 17.5% hit / 17.5 s and the dagger final 79.0% / 21.0% / 18.2 s.
+
+| | old encounters + wait | mix + wait (yield 0.5, cross 0.34) |
+|---|---|---|
+| `downhill` | 84.0% / 16.0% hit / 0% timeout / 17.8 s | 81.0% / 11.0% hit / **8.0% timeout** / 18.0 s |
+| dagger final | 75.5% / 24.0% hit / 0.5% timeout / 18.0 s | 76.0% / 23.5% hit / 0.5% timeout / 18.3 s |
+
+The stop is a small gain for `downhill` on the old test (time barely moves) and a small loss for the student, inside the usual ±3% run variation. On the mix, `downhill` trades crashes for timeouts: people who also stop leave both sides waiting. **208** `tegr-dagger-mix` finished in about 40 minutes of training (24 rounds × 60k, lr 1e-4, init the dagger final, teacher `downhill`, wait on, the mix). In-loop 100-episode mix check sat at 81–84% (best round 84%). The 200-goal ranking, stop on:
+
+| | old encounters | mix |
+|---|---|---|
+| `tegr_dagger_mix_s0` final | 76.5% / 22.5% hit / 1.0% timeout / 17.3 s | 77.5% / 20.0% hit / 2.5% timeout / 17.5 s |
+| `tegr_dagger_mix_s0` best | 76.5% / 22.5% / 1.0% / 17.4 s | 77.0% / 20.5% / 2.5% / 17.5 s |
+| previous final (same run) | 75.5% / 24.0% / 0.5% / 18.0 s | 76.0% / 23.5% / 0.5% / 18.3 s |
+
+About a point better and slightly faster, inside the ±3% run variation. Keep the previous final. The next gain has to come from a better teacher.
+
+## 2026-11-11
+
+Gentle PPO fine-tunes of `tegr_ppo_la15_s0` did not move the actor. Job 187 (`tegr-ft1e4`, lr 1e-4, 750k) and job 188 (`tegr-ft5e5`, lr 5e-5, 1.5M) stayed on the frozen starting weights through the 200k value warmup (95% / 5% collisions / +54.3 on the 40-goal in-training eval) and after unfreeze sat at 88–92% success with 5–10% collisions. Their `best_model.zip` files are the original la15 policy. Stopped fine-tuning.
+
+Two gaps, handled separately. Motion: DAgger imitates `downhill` while the rule-based decision layer sets the lane, initialized from la15 (`--teacher downhill --decision-layer --init`). Decision: `cash_rl.tracks.ScanDecisionLayer` runs that same passing rule on tracks from a 1° scan compared with the map (`raycast(include_pedestrians=False)`), not on `env.pedestrians`. `evaluate --scan-tracks` selects it. Unit tests in `test/test_tracks.py`.
+
+Lab jobs (not committed): **197** `tegr-scan-eval` died on `decision.py` (`IndexError` when a pedestrian index outlived the list). The lane memory now drops indexes past the end of the list (`test_a_stale_lane_index_is_dropped_when_a_pedestrian_disappears`). **198** `tegr-dagger-dh` finished on `cbu-5090-right` (best in-loop round 87%). **200** `tegr-scan-eval` finished on `cbu-5090-left`. 200 held-out encounter goals, then empty floor:
+
+| | privileged | scan tracks | empty floor |
+|---|---|---|---|
+| `downhill` | 82.5% / 17.5% hit | 80.5% / 19.5% | — |
+| `tegr_dagger_dh_s0` final | **79.0%** / 21.0% | **78.5%** / 21.5% | **100%** / 0% |
+| `tegr_dagger_dh_s0` best | 76.5% / 23.5% | 76.0% / 24.0% | 99.0% / 1.0% |
+| la15 s0 | 67.5% / 32.5% | 65.0% / 35.0% | 98.0% / 2.0% |
+
+`final_model.zip` clears the keep bar (encounters above ~72.5%, empty floor near 96%). It closes most of the gap from la15 to `downhill`. Scan tracks cost `downhill` 2 points and the student half a point, so the 1° tracker is enough for this rule. Not committed.
+
 ## 2026-11-04
 
 Covers 11-02 evening through 11-04: two queues, `queue_gentle_ft.txt` (night of 11-02) and
@@ -629,23 +1129,68 @@ A, unseen map (hallway-trained, TEGR zero-shot):
   (329 wall boxes, `gz sdf -k` valid), `maps/cbu_floor2.{pgm,yaml}` and the Nav2 keepout mask
   `maps/cbu_floor2_keepout.{pgm,yaml}`. Wall boxes vs. traced polygon: 20 of 143k sample points
   overlap (sharp corners); the map matches to within one 5 cm cell.
-- `sim.launch.py` has a `world` argument: `world:=cbu_floor2 x:=14.1 y:=30 yaw:=1.57` spawns in the
-  west corridor.
+- `sim.launch.py` has a `world` argument: `world:=cbu_floor2 x:=9.6 y:=16.8 yaw:=0` spawns at the
+  default start (see below).
 - Checked with the existing code (`CASH_MAP_YAML=maps/cbu_floor2.yaml`): one connected traversable
   area, every door ≥ 0.65 m from walls, geodesic field 36 ms/goal, `downhill` reaches 40/40 random
   goals and crosses the building (west corridor → 221/205/elevator_2) with no collisions.
 
-**Open**
-- Not checked in Gazebo yet (needs a run: `ros2 launch cash_sim sim.launch.py world:=cbu_floor2
-  gui:=true rviz:=false x:=14.1 y:=30 yaw:=1.57`).
-- In person: tape one corridor width (fixes the ±2–5% photo scale); what the atrium edge is (glass
-  railing would give no LiDAR returns); whether TEGR 214/216 have corridor doors (their main doors
-  face Learning Zone 3, so their goals sit at the zone opening); restroom door positions; what the
-  "D2-x" wall items are.
-- Env support for this map: keep-out zones in spawn/goal sampling and the geodesic (a virtual wall),
-  per-map door goals and spawn instead of `spec.DOOR_GOALS`/`SPAWN_POSE`, and the hallway-specific
-  junction sampling (`BRANCH_MIN_Y`). Goals can now be up to ~85 m away, past
-  `MAX_GOAL_DISTANCE` (30 m), so long escorts should be chained through waypoints.
+**2D env support for any map** (`cash_rl`)
+- Per-map sidecars next to `MAP.yaml`: `MAP_goals.yaml` (spawn, named goals; `branch_min_y` for the
+  hallway's `--junction-prob`) and `MAP_keepout.yaml`. The hallway's goals moved out of `spec.py`
+  into `maps/hallway_goals.yaml`; `build_floorplan_world.py` writes `cbu_floor2_goals.yaml`.
+- Keep-out = virtual wall: never spawned in or used as a goal, not traversable for the geodesic, and
+  entering it with the robot's center ends the episode as a collision (`info['keepout']`). Same in
+  `HallwayEnv` (Gazebo), whose world name now follows the map (`train_env.launch.py world:=...`).
+- `lookahead`: the policy observes the route waypoint that far ahead instead of the goal, so 85 m
+  escorts stay inside the 30 m observation range. `train`/`evaluate`/`view_env`/`demo` take `--map`
+  and `--lookahead`; `config.json` records the map, and evaluate/view_env/demo default to it.
+- Tests: 43 pass, incl. new `test_floor_plan_map.py` (keep-out termination, sampling, waypoints,
+  far goals reachable). Old hallway model unchanged: `ppo_d800_prox` 7/7 doors, 98% on 50 held-out.
+- Zero-shot `ppo_d800_prox` on `cbu_floor2` (lookahead 10 m): 68% of 100 held-out random goals
+  (14% keep-out, 2% wall, 16% timeout); 5/26 named goals from the spawn. Most north-bound runs clip
+  the Learning Zone 3 counter at the zone's corridor opening (15.6, 36.3). It handles the real
+  corridors but has never been penalized for keep-out, which its LiDAR can't see.
+
+
+**Start pose, launch and RViz**
+- Default start on `cbu_floor2` is the `stair_1` stop in Gallery 2, facing east (9.6, 16.8, 0) — the
+  robot's starting point for now. Named-goal evals skip goals at the start pose.
+- `sim.launch.py`/`train_env.launch.py`: unset `x`/`y`/`yaw` take the world's spawn from its goals
+  file, so `world:=cbu_floor2` alone starts at `stair_1`.
+- RViz: `sim.launch.py map:=cbu_floor2` adds `map_view.launch.py` — `nav2_map_server` for `/map` and
+  `/keepout_mask`, `goal_markers` (labeled arrows per goal, green spawn arrow) and a static map→odom
+  equal to the spawn pose (no localization; odometry drift uncorrected; not with SLAM). Checked
+  headless on a separate ROS domain; not yet looked at in RViz.
+- Lookahead waypoints use a per-goal downhill-pointer array instead of a 3×3 search per cell:
+  env with lookahead 978 → 1455 steps/s (2002 without).
+
+**First policy on the real floor:** `ppo_floor2_s0` (PPO, 3M steps, 45 min, `--lookahead 10
+  --goal-distance-range 1 25`). Periodic eval swung 76% → 42% → 91% (best, 2.75M). Held-out 200:
+  best 90.0% success / 9% wall / 1% keep-out (zero-shot hallway model: 60.5% / 5.5% / 16%),
+  23/25 named goals; with the safety layer 92.0% / 0% wall / 1% keep-out / 7% timeout, 24/25.
+  Wall hits are inside corners at full speed (Gallery 2 → south corridor at the men's restroom
+  block, west → north corridor). `evaluate` now reports keep-out entries separately. Details in
+  `docs/MODELS.md`. Model weights are local only (`runs/`, not released yet).
+
+**Next** (paused here; in suggested order)
+1. Seeds 1 and 2 of `ppo_floor2` (one at a time, ~45 min each; same command with `--seed 1/2`,
+   see `docs/MODELS.md` → Reproducing). Consider `--lr-schedule linear` for the eval swings. Then
+   release the weights like `models-2026-10-15`.
+2. Gazebo check of this world: `ros2 launch cash_rl train_env.launch.py world:=cbu_floor2`, then
+   `CASH_MAP_YAML=~/ros2_ws/maps/cbu_floor2.yaml ros2 run cash_rl evaluate
+   runs/ppo_floor2_s0/best_model.zip --env gazebo` (training stopped). Also look at the world in
+   the Gazebo GUI and the `map:=cbu_floor2` RViz view.
+3. Escort node in ROS: localize on `cbu_floor2` (Nav2 AMCL), "escort to TEGR X" → route →
+   10 m waypoints → numpy-exported policy → safety layer + keep-out check → `/cmd_vel`. Test end to
+   end in Gazebo; the same node goes on the Jetson (milestones 2, 4 and the numpy export).
+4. Inside-corner crashes: more corner-crossing training episodes (generalize `--junction-prob`
+   beyond the hallway) or a stronger near-wall route cost, so the safety layer has less to catch.
+5. Obstacles, then pedestrians, in the 2D env (main open item for the CSCI 4220 report).
+6. In person: tape one corridor width (fixes the ±2–5% photo scale); what the atrium edge is (glass
+   railing would give no LiDAR returns); whether TEGR 214/216 have corridor doors (their main doors
+   face Learning Zone 3, so their goals sit at the zone opening); restroom door positions; what the
+   "D2-x" wall items are; whether Stair 1 has a railing or gate.
 
 ## 2026-10-15
 
